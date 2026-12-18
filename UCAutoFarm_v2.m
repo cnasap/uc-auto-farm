@@ -673,6 +673,10 @@ static NSString *ucLastNavTag = nil;        // 上次导航目标
 static NSInteger ucNavFails = 0;            // 连续无进展切页次数
 static NSTimeInterval const kUCIdleSwitch = 90.0;  // 空闲阈值（覆盖浏览时长任务的 N 秒）
 static NSTimeInterval const kUCNavCooldown = 30.0; // 同一目标导航冷却，防反复 loadRequest
+// v3.3：打开 APP 后自动从首页跳进农场（用户要求：打开APP→自动进任务页→自动做→循环）
+static NSTimeInterval ucAutoOpenAt = 0;
+static NSInteger ucAutoOpenTries = 0;
+static BOOL ucAutoOpenedTask = NO;
 
 static BOOL UCIsFarmURL(NSString *u) {
     return u && ([u rangeOfString:@"ucfarm"].location != NSNotFound
@@ -735,6 +739,26 @@ static void ucNavToTask(NSString *tag) {
     ucHadProgress = NO;
     UCLog([NSString stringWithFormat:@"ROT -> %@ : %@", tag, [url substringToIndex:MIN((NSUInteger)90, url.length)]]);
 }
+// v3.3：APP 打开后若还在首页/空白页，自动把该 webview 导航到农场任务页。
+// 只动 UC 自己的首页 webview，不碰新闻/视频页；最多试 3 次，避免反复 loadRequest。
+static void ucAutoOpenTaskPage(void) {
+    if (!ucafEnabled || ucRotStopped || ucAutoOpenedTask || ucAutoOpenTries >= 3) return;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (ucAutoOpenAt == 0) ucAutoOpenAt = now + 5.0;   // 等首页加载完
+    if (now < ucAutoOpenAt) return;
+    if (now - ucLastNav < kUCNavCooldown) return;
+    for (WKWebView *wv in [allWebViews allObjects]) {
+        NSString *u = wv.URL.absoluteString ?: @"";
+        if ([u rangeOfString:@"homepage.ucweb.iphone"].location != NSNotFound ||
+            [u isEqualToString:@"about:blank"] || u.length == 0) {
+            [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kUCFarmSeed]]];
+            ucAutoOpenTries++;
+            ucLastNav = now; ucLastNavTag = @"AUTO_FARM"; ucLastProgress = now;
+            UCLog([NSString stringWithFormat:@"AUTO OPEN farm page from homepage (try %ld)", (long)ucAutoOpenTries]);
+            return;
+        }
+    }
+}
 // 由 pump（每2秒）调用。busy 锁防止异步回调交错污染状态。
 static void ucRotationTick(void) {
     if (!ucafEnabled || ucRotStopped || ucRotPaused) return;
@@ -748,7 +772,8 @@ static void ucRotationTick(void) {
     ucLearnTaskURLs();
     NSInteger where = -1;
     WKWebView *wv = ucTaskWebView(&where);
-    if (!wv || where < 0) return;   // 不在任务页，轮转器不干预
+    if (!wv || where < 0) { ucAutoOpenTaskPage(); return; }   // v3.3：不在任务页时自动从首页跳进去
+    ucAutoOpenedTask = YES;                                   // 已到任务页，停止首页自动跳转
     ucRotBusy = YES;
     ucRotBusySince = [NSDate date].timeIntervalSince1970;
     [wv evaluateJavaScript:@"[window.__ucafRound||0,window.__ucafPhase||'',window.__ucafNoMore||0]" completionHandler:^(id r, NSError *e) {
@@ -800,7 +825,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.2 (no-jump + in-app tasks + x600) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.3 (auto-open task page + no-jump + x600) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
