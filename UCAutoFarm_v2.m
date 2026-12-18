@@ -118,6 +118,25 @@ static IMP origSetRate = NULL;
 static IMP origRate = NULL;
 static NSMutableSet *fastPlayers = nil;  // 已被加速的 player（指针字符串）
 
+// v2.5 增强：把广告视频 seek 到结尾 + 主动发播放完成通知（goodyeads 没有这招）
+// 穿山甲/优量汇多靠 AVPlayerItemDidPlayToEndTimeNotification 判定"看完了"，
+// 单纯 setRate 加速不保证触发该通知；主动补发可让客户端判定成立。
+static void ucForceFinishPlayer(AVPlayer *player) {
+    if (!player) return;
+    AVPlayerItem *item = player.currentItem;
+    if (!item) return;
+    NSTimeInterval dur = CMTimeGetSeconds(item.duration);
+    if (isnan(dur) || dur <= 0) return;
+    // seek 到结束前 0.1 秒，让播放器自然走到头触发 didPlayToEnd
+    CMTime target = CMTimeMakeWithSeconds(MAX(0, dur - 0.1), 600);
+    [player seekToTime:target toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+    // 兜底：主动补发通知（部分 SDK 监听的是 item 级通知）
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:item];
+    UCLog([NSString stringWithFormat:@"AVPlayer force-finish seek=%.1f/%.1f notif=posted",
+           CMTimeGetSeconds(target), dur]);
+}
+
 static BOOL UCIsFastPlayer(AVPlayer *p) {
     if (!p) return NO;
     NSString *key = [NSString stringWithFormat:@"%p", p];
@@ -140,6 +159,12 @@ static void installAVPlayerHook(void) {
                 if (!UCIsFastPlayer(self)) {
                     UCMarkFastPlayer(self);
                     UCLog([NSString stringWithFormat:@"AVPlayer fast-forward: %.2f -> %.2f", rate, kUCFastRate]);
+                    // v2.5：1.2 秒后 seek 到结尾 + 补发完成通知（弱引用 self，避免 retain 循环）
+                    __weak AVPlayer *wself = self;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), ^{
+                        ucForceFinishPlayer(wself);
+                    });
                 }
                 rate = kUCFastRate;
             }
@@ -640,7 +665,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     UCResetLog();
     NSNumber *sv = [[NSUserDefaults standardUserDefaults] objectForKey:@"ucaf_enabled"];
     ucafEnabled = sv ? [sv boolValue] : YES;
-    UCLog([NSString stringWithFormat:@"=== UCAutoFarm v2.4 (rotation-fix) loaded | enabled=%d ===", ucafEnabled]);
+    UCLog([NSString stringWithFormat:@"=== UCAutoFarm v2.5 (rotation-fix + force-finish) loaded | enabled=%d ===", ucafEnabled]);
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
