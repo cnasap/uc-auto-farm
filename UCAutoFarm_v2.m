@@ -196,7 +196,7 @@ static NSString *UCInjectJS(void) {
     "if(window.__ucafInstalled){return;}window.__ucafInstalled=true;"
     "if(typeof window.__ucafEnabled==='undefined')window.__ucafEnabled=1;"
     "if(typeof window.__ucafScene==='undefined')window.__ucafScene=0;"
-    "window.__ucafLog=[];window.__ucafPhase='idle';window.__ucafRound=0;"
+    "window.__ucafLog=[];window.__ucafPhase='idle';window.__ucafRound=0;window.__ucafClicked={};window.__ucafNoMore=0;"
     "function P(s){window.__ucafLog.push(s);if(window.__ucafLog.length>400)window.__ucafLog.shift();}"
     // v2.1：芭芭农场 + 看广告集元宝 两类任务页都认
     // 农场：farm.uc.cn / broccoli.uc.cn；元宝任务中心：URL 含 task/welfare/yuanbao/猪猪 等关键词
@@ -212,21 +212,24 @@ static NSString *UCInjectJS(void) {
     "var SKIP=['跳过','残忍离开','关闭广告','skip','Skip','×','✕','✖','返回农场','我知道了'];"
     // 领取：广告播完后的领奖按钮（含元宝）
     "var CLAIM=['领取','收取','收肥料','收获','开心收下','立即领取','领奖励','领取肥料','领元宝','收取元宝'];"
-    "var EX=['已领取','已看完','明日','已完成','已获得','已收取','已达上限','已领'];"
+    "var EX=['已领取','已看完','明日','已完成','已获得','已收取','已达上限','已领','补贴','去参与','下载','安装','去UC','片库','短剧','小说','立即观看','去观看'];"
     "function cands(){var out=[];var els=document.querySelectorAll('button,a,div[role=button],span[role=button],[class*=btn],[class*=button],[class*=task],[class*=receive],[class*=claim],[class*=skip],[class*=close],[class*=ad]');"
     "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();"
     "if(!t||t.length>40||t.length<1)continue;out.push({e:e,t:t});}return out;}"
     "function match(t,arr){for(var k=0;k<arr.length;k++){if(t.indexOf(arr[k])>=0)return true;}return false;}"
     "function excluded(t){return match(t,EX);}"
-    "function doClick(e,t,phase){try{P('CLICK['+phase+'] '+t);e.click();}catch(ex){P('clickErr '+ex);}}"
+    "function doClick(e,t,phase){try{var nw=Date.now();if(window.__ucafClicked[t]&&nw-window.__ucafClicked[t]<8000)return;window.__ucafClicked[t]=nw;"
+    "P('CLICK['+phase+'] '+t);e.click();}catch(ex){P('clickErr '+ex);}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
     // v2.1：跳过/关闭按钮不受 isFarm 门控（穿山甲广告页在 csj/其他域，H5 跳过按钮也必须能点）
-    "window.__ucafTick=function(){try{if(!window.__ucafEnabled)return;if(!window.__ucafScene)return;var cs=cands();"
+    "window.__ucafTick=function(){try{if(!window.__ucafEnabled)return;if(!window.__ucafScene)return;"
+    "if(document.body&&/没有更多|没有更多的视频|明日再来|已领完|已做完/.test(document.body.innerText||''))window.__ucafNoMore=1;"
+    "var cs=cands();"
     // 优先级：领取 > 跳过/返回 > 看广告入口（避免重复点广告）
     "var claim=null,skip=null,ad=null;"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
     // 农场域：三类都点；非农场域（穿山甲广告页）：只点跳过/关闭，绝不点领取/广告入口
-    "if(!claim&&match(t,CLAIM)){if(isFarm())claim=cs[i];}else if(!skip&&match(t,SKIP))skip=cs[i];else if(!ad&&match(t,AD)){if(isFarm())ad=cs[i];}}"
+    "if(!claim&&t.length<=8&&match(t,CLAIM)){if(isFarm())claim=cs[i];}else if(!skip&&match(t,SKIP))skip=cs[i];else if(!ad&&match(t,AD)){if(isFarm())ad=cs[i];}}"
     "if(claim){window.__ucafPhase='claim';doClick(claim.e,claim.t,'claim');window.__ucafRound++;P('ROUND '+window.__ucafRound+' DONE');return;}"
     "if(skip){window.__ucafPhase='skip';doClick(skip.e,skip.t,'skip');return;}"
     "if(ad&&window.__ucafPhase!=='watching'){window.__ucafPhase='watching';doClick(ad.e,ad.t,'ad');return;}"
@@ -235,7 +238,7 @@ static NSString *UCInjectJS(void) {
     "setInterval(function(){if(window.__ucafPhase==='watching'){P('watch-timeout reset');window.__ucafPhase='idle';}},30000);"
     "setInterval(window.__ucafTick,2000);"
     // dump：把当前页所有按钮文本导出（供用户回传精确 selector；只在农场页）
-    "window.__ucafDump=function(){if(!isFarm())return '';var a=['URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound];"
+    "window.__ucafDump=function(){if(!isFarm())return '';var a=['URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore];"
     "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push('EL['+i+']='+cs[i].t);return a.join('\\n');};"
     "P('INSTALLED v2 '+location.href);"
     "})();";
@@ -292,10 +295,11 @@ static BOOL ucScanNative(UIView *v, NSString *txt) {
         NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         for (NSString *kw in UCNativeKeywords()) {
             if ([trim isEqualToString:kw] || [trim rangeOfString:kw].location != NSNotFound) {
+                NSString *ckey = trim;   // 用完整文本做冷却 key（「54s|跳过」与「跳过」互不屏蔽）
                 double now = [NSDate date].timeIntervalSince1970;
-                double last = [ucLastNat[kw] doubleValue];
-                if (now - last < 2.0) return NO;   // 防连点
-                ucLastNat[kw] = @(now);
+                double last = [ucLastNat[ckey] doubleValue];
+                if (now - last < 3.0) return NO;   // 防连点
+                ucLastNat[ckey] = @(now);
                 UCLog([NSString stringWithFormat:@"NATIVE FOUND '%@' class=%@", trim, NSStringFromClass([v class])]);
                 ucFireTap(v, trim);
                 return YES;
@@ -495,15 +499,24 @@ static void ucEnsureFloatWindow(void) {
 static NSString * const kUCFarmSeed = @"https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&ds=bTkwBecAvUXRHgA%2FgdyAHbHsKfUwmwtMII%2BqPVdyoccDkg%3D%3D&dn=120450330441-32d4883b&fr=iphone&pf=44&bi=997";
 static NSString * const kUCYuanbaoSeed = @"https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true";
 
-static NSString *ucLearnedFarm = nil;      // 自学习：农场页当次完整 URL
-static NSString *ucLearnedYuanbao = nil;   // 自学习：元宝页当次完整 URL
-static NSTimeInterval ucLastProgress = 0;  // 最后一次领取进展时间
-static NSInteger ucLastRound = -1;         // 上次读到的 round
-static BOOL ucHadProgress = NO;            // 本轮该页是否有进展
-static BOOL ucFarmEmpty = NO;              // 农场判定已空
-static BOOL ucYuanbaoEmpty = NO;           // 元宝判定已空
-static BOOL ucRotStopped = NO;             // 两页都做完 → 停
-static NSTimeInterval const kUCIdleSwitch = 20.0;  // 空闲多少秒判定本页做完并切页
+static NSString *ucLearnedFarmNorm = nil;   // 归一化农场 URL（稳定标识，防动态参数刷屏）
+static NSString *ucLearnedFarmFull = nil;    // 完整农场 URL（导航用，含新鲜参数）
+static NSString *ucLearnedYuanbaoNorm = nil;
+static NSString *ucLearnedYuanbaoFull = nil;
+static NSTimeInterval ucLastProgress = 0;
+static NSInteger ucLastRound = -1;
+static BOOL ucHadProgress = NO;
+static BOOL ucFarmEmpty = NO;
+static BOOL ucYuanbaoEmpty = NO;
+static BOOL ucRotStopped = NO;
+static BOOL ucRotPaused = NO;               // 连续无进展 → 暂停自动轮转（防死循环横跳）
+static BOOL ucRotBusy = NO;                 // 防异步回调交错污染状态
+static NSTimeInterval ucRotBusySince = 0;    // busy 起始时间（回调丢失时兜底解锁）
+static NSTimeInterval ucLastNav = 0;        // 上次导航时间
+static NSString *ucLastNavTag = nil;        // 上次导航目标
+static NSInteger ucNavFails = 0;            // 连续无进展切页次数
+static NSTimeInterval const kUCIdleSwitch = 90.0;  // 空闲阈值（覆盖浏览时长任务的 N 秒）
+static NSTimeInterval const kUCNavCooldown = 30.0; // 同一目标导航冷却，防反复 loadRequest
 
 static BOOL UCIsFarmURL(NSString *u) {
     return u && ([u rangeOfString:@"ucfarm"].location != NSNotFound
@@ -512,6 +525,15 @@ static BOOL UCIsFarmURL(NSString *u) {
 static BOOL UCIsYuanbaoURL(NSString *u) {
     return u && ([u rangeOfString:@"walfare"].location != NSNotFound
               || [u rangeOfString:@"NKFx5XAhx"].location != NSNotFound);
+}
+// 归一化 URL：去 query/hash，只留 scheme://host/path —— 稳定识别任务页，防动态参数刷屏
+static NSString *ucNormURL(NSString *u) {
+    if (!u) return @"";
+    NSRange h = [u rangeOfString:@"#"];
+    if (h.location != NSNotFound) u = [u substringToIndex:h.location];
+    NSRange q = [u rangeOfString:@"?"];
+    if (q.location != NSNotFound) u = [u substringToIndex:q.location];
+    return u;
 }
 // 找到当前在任务页的 webview，并回报在哪个任务（0农场 1元宝 -1无）
 static WKWebView *ucTaskWebView(NSInteger *whereOut) {
@@ -522,58 +544,90 @@ static WKWebView *ucTaskWebView(NSInteger *whereOut) {
     if (whereOut) *whereOut = -1;
     return nil;
 }
-// 自学习两个入口 URL
+// 自学习两个入口 URL（归一化去重，避免 wf_container 等动态参数导致 119 次刷屏）
 static void ucLearnTaskURLs(void) {
     for (WKWebView *wv in [allWebViews allObjects]) {
         NSString *u = wv.URL.absoluteString;
+        NSString *norm = ucNormURL(u);
         if (UCIsFarmURL(u)) {
-            if (![u isEqualToString:ucLearnedFarm]) { ucLearnedFarm = u; UCLog(@"ROT learned FARM url"); }
+            if (![norm isEqualToString:ucLearnedFarmNorm]) {
+                ucLearnedFarmNorm = norm; ucLearnedFarmFull = u;
+                UCLog(@"ROT learned FARM url");
+            }
         } else if (UCIsYuanbaoURL(u)) {
-            if (![u isEqualToString:ucLearnedYuanbao]) { ucLearnedYuanbao = u; UCLog(@"ROT learned YUANBAO url"); }
+            if (![norm isEqualToString:ucLearnedYuanbaoNorm]) {
+                ucLearnedYuanbaoNorm = norm; ucLearnedYuanbaoFull = u;
+                UCLog(@"ROT learned YUANBAO url");
+            }
         }
     }
 }
-// 用当前任务 webview 导航到另一任务
+// 用当前任务 webview 导航到另一任务（带冷却，防反复 loadRequest 导致页面空白）
 static void ucNavToTask(NSString *tag) {
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if ([tag isEqualToString:ucLastNavTag] && now - ucLastNav < kUCNavCooldown) return;
     NSInteger where = -1;
     WKWebView *wv = ucTaskWebView(&where);
     if (!wv) { UCLog(@"ROT nav skip: no task webview"); return; }
-    NSString *url = [tag isEqualToString:@"FARM"] ? (ucLearnedFarm ?: kUCFarmSeed)
-                                                   : (ucLearnedYuanbao ?: kUCYuanbaoSeed);
+    NSString *url = [tag isEqualToString:@"FARM"] ? (ucLearnedFarmFull ?: kUCFarmSeed)
+                                                   : (ucLearnedYuanbaoFull ?: kUCYuanbaoSeed);
     [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:url]]];
-    ucLastProgress = [NSDate date].timeIntervalSince1970;
+    ucLastNav = now;
+    ucLastNavTag = tag;
+    ucLastProgress = now;
     ucLastRound = -1;
     ucHadProgress = NO;
     UCLog([NSString stringWithFormat:@"ROT -> %@ : %@", tag, [url substringToIndex:MIN((NSUInteger)90, url.length)]]);
 }
-// 由 pump（每2秒）调用
+// 由 pump（每2秒）调用。busy 锁防止异步回调交错污染状态。
 static void ucRotationTick(void) {
-    if (!ucafEnabled || ucRotStopped) return;
+    if (!ucafEnabled || ucRotStopped || ucRotPaused) return;
+    // 回调丢失兜底：busy 超过 10 秒强制解锁，避免轮转永久卡死
+    NSTimeInterval bnow = [NSDate date].timeIntervalSince1970;
+    if (ucRotBusy && bnow - ucRotBusySince > 10.0) {
+        ucRotBusy = NO;
+        UCLog(@"ROT busy timeout, force unlock");
+    }
+    if (ucRotBusy) return;
     ucLearnTaskURLs();
     NSInteger where = -1;
     WKWebView *wv = ucTaskWebView(&where);
     if (!wv || where < 0) return;   // 不在任务页，轮转器不干预
-    [wv evaluateJavaScript:@"[window.__ucafRound||0,window.__ucafPhase||'']" completionHandler:^(id r, NSError *e) {
-        if (![r isKindOfClass:[NSArray class]] || [r count] < 2) return;
+    ucRotBusy = YES;
+    ucRotBusySince = [NSDate date].timeIntervalSince1970;
+    [wv evaluateJavaScript:@"[window.__ucafRound||0,window.__ucafPhase||'',window.__ucafNoMore||0]" completionHandler:^(id r, NSError *e) {
+        ucRotBusy = NO;
+        if (![r isKindOfClass:[NSArray class]] || [r count] < 3) return;
         NSInteger round = [r[0] integerValue];
         NSString *phase = r[1];
+        BOOL noMore = [r[2] boolValue];
         NSTimeInterval now = [NSDate date].timeIntervalSince1970;
         if (ucLastRound < 0) { ucLastRound = round; ucLastProgress = now; return; }  // 首读建基线
         if (round > ucLastRound || [phase isEqualToString:@"watching"]) {
-            ucLastRound = round; ucLastProgress = now; ucHadProgress = YES; return;
+            ucLastRound = round; ucLastProgress = now; ucHadProgress = YES; ucNavFails = 0;
+            return;
         }
-        if (now - ucLastProgress > kUCIdleSwitch) {
-            BOOL wasEmpty = !ucHadProgress;
-            if (where == 0) ucFarmEmpty = wasEmpty; else ucYuanbaoEmpty = wasEmpty;
-            UCLog([NSString stringWithFormat:@"ROT task done: %@ empty=%d (farm=%d yuanbao=%d)",
-                   where == 0 ? @"FARM" : @"YUANBAO", wasEmpty, ucFarmEmpty, ucYuanbaoEmpty]);
-            if (ucFarmEmpty && ucYuanbaoEmpty) {
-                ucRotStopped = YES;
-                UCLog(@"=== ROT ALL TASKS DONE, stop rotation ===");
-                return;
-            }
-            ucNavToTask(where == 0 ? @"YUANBAO" : @"FARM");
+        // 无进展：优先「完成信号」（页面明确说没有更多任务），其次超时（覆盖浏览时长任务）
+        BOOL bySignal = noMore;
+        BOOL byTimeout = (now - ucLastProgress > kUCIdleSwitch);
+        if (!bySignal && !byTimeout) return;
+        BOOL wasEmpty = !ucHadProgress || bySignal;
+        if (where == 0) ucFarmEmpty = wasEmpty; else ucYuanbaoEmpty = wasEmpty;
+        UCLog([NSString stringWithFormat:@"ROT task done: %@ empty=%d signal=%d (farm=%d yuanbao=%d)",
+               where == 0 ? @"FARM" : @"YUANBAO", wasEmpty, bySignal, ucFarmEmpty, ucYuanbaoEmpty]);
+        if (ucFarmEmpty && ucYuanbaoEmpty) {
+            ucRotStopped = YES;
+            UCLog(@"=== ROT ALL TASKS DONE, stop rotation ===");
+            return;
         }
+        // 连续 2 页无进展 → 自动导航走不通，暂停轮转（停当前页继续做，不横跳）
+        if (!ucHadProgress) ucNavFails++; else ucNavFails = 0;
+        if (ucNavFails >= 2) {
+            ucRotPaused = YES;
+            UCLog(@"ROT PAUSE: 2 consecutive pages no progress; stay on current page");
+            return;
+        }
+        ucNavToTask(where == 0 ? @"YUANBAO" : @"FARM");
     }];
 }
 
@@ -586,7 +640,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     UCResetLog();
     NSNumber *sv = [[NSUserDefaults standardUserDefaults] objectForKey:@"ucaf_enabled"];
     ucafEnabled = sv ? [sv boolValue] : YES;
-    UCLog([NSString stringWithFormat:@"=== UCAutoFarm v2.3 (rotation) loaded | enabled=%d ===", ucafEnabled]);
+    UCLog([NSString stringWithFormat:@"=== UCAutoFarm v2.4 (rotation-fix) loaded | enabled=%d ===", ucafEnabled]);
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
