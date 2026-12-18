@@ -64,6 +64,52 @@ static NSArray<NSString *> *UCBizDomains(void) {
 
 #pragma mark - 模块1：AVPlayer 秒过视频广告（移植 goodbyeads，改原生 runtime）
 
+// ===== 任务场景门控（v2.2）=====
+// 只有在「农场页 / 元宝任务页」WKWebView 处于激活态时，秒过广告/原生点击/JS 才工作。
+// 没进对应页面 → 全部动作停 → 不会误点 UC 普通网页、不会给正常视频加速。
+static BOOL ucSceneActive = NO;
+static NSTimeInterval ucLastSceneSeen = 0;   // 最后一次看到任务页的时间（离开后给 60 秒缓冲让广告流程走完）
+static NSHashTable *allWebViews = nil;       // 前置声明（实体定义在模块3，构造函数时已初始化）
+
+// 强域：农场/元宝任务页本身——看到即激活场景
+static BOOL UCIsTaskURL(NSString *url) {
+    if (!url) return NO;
+    return [url rangeOfString:@"farm.uc.cn"].location != NSNotFound
+        || [url rangeOfString:@"broccoli.uc.cn"].location != NSNotFound
+        || [url rangeOfString:@"yuanbao"].location != NSNotFound
+        || [url rangeOfString:@"welfare"].location != NSNotFound
+        || [url rangeOfString:@"task"].location != NSNotFound
+        || [url rangeOfString:@"hongbao"].location != NSNotFound
+        || [url rangeOfString:@"宝箱"].location != NSNotFound;
+}
+// 广告域：穿山甲落地页——只在场景已激活时用于续期，绝不单独激活（防止 UC 信息流广告误触发）
+static BOOL UCIsAdSceneURL(NSString *url) {
+    if (!url) return NO;
+    return [url rangeOfString:@"csj"].location != NSNotFound
+        || [url rangeOfString:@"pangolin"].location != NSNotFound
+        || [url rangeOfString:@"coral-task"].location != NSNotFound;
+}
+
+// 由 JS pump（每 2 秒）刷新：见到任务页 → 激活；仅见广告页且场景已激活 → 续期；否则 60 秒后失活
+static void ucRefreshSceneActive(void) {
+    BOOL seenTask = NO, seenAd = NO;
+    for (WKWebView *wv in [allWebViews allObjects]) {
+        NSString *url = wv.URL.absoluteString;
+        if (UCIsTaskURL(url)) { seenTask = YES; break; }
+        if (UCIsAdSceneURL(url)) seenAd = YES;
+    }
+    BOOL seen = seenTask || (seenAd && ucSceneActive);
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (seen) {
+        if (!ucSceneActive) UCLog(@"SCENE -> ACTIVE (task page visible)");
+        ucSceneActive = YES;
+        ucLastSceneSeen = now;
+    } else if (ucSceneActive && now - ucLastSceneSeen > 60.0) {
+        ucSceneActive = NO;
+        UCLog(@"SCENE -> IDLE (left task page >60s, all actions paused)");
+    }
+}
+
 static IMP origSetRate = NULL;
 static IMP origRate = NULL;
 static NSMutableSet *fastPlayers = nil;  // 已被加速的 player（指针字符串）
@@ -85,8 +131,8 @@ static void installAVPlayerHook(void) {
     if (ms && !origSetRate) {
         origSetRate = method_getImplementation(ms);
         method_setImplementation(ms, imp_implementationWithBlock(^(AVPlayer *self, float rate) {
-            // 对 rate>0 的 player 加速（避免影响暂停/非播放状态）；总闸关了不加速
-            if (rate > 0.0f && ucafEnabled) {
+            // 对 rate>0 的 player 加速；总闸开 + 任务场景激活才加速（不影响 UC 普通视频）
+            if (rate > 0.0f && ucafEnabled && ucSceneActive) {
                 if (!UCIsFastPlayer(self)) {
                     UCMarkFastPlayer(self);
                     UCLog([NSString stringWithFormat:@"AVPlayer fast-forward: %.2f -> %.2f", rate, kUCFastRate]);
@@ -102,7 +148,7 @@ static void installAVPlayerHook(void) {
     if (mr && !origRate) {
         origRate = method_getImplementation(mr);
         method_setImplementation(mr, imp_implementationWithBlock(^float(AVPlayer *self) {
-            if (ucafEnabled && UCIsFastPlayer(self)) return kUCFastRate;
+            if (ucafEnabled && ucSceneActive && UCIsFastPlayer(self)) return kUCFastRate;
             return ((float (*)(id, SEL))origRate)(self, @selector(rate));
         }));
         UCLog(@"swizzled AVPlayer rate");
@@ -145,6 +191,7 @@ static NSString *UCInjectJS(void) {
     return @"(function(){"
     "if(window.__ucafInstalled){return;}window.__ucafInstalled=true;"
     "if(typeof window.__ucafEnabled==='undefined')window.__ucafEnabled=1;"
+    "if(typeof window.__ucafScene==='undefined')window.__ucafScene=0;"
     "window.__ucafLog=[];window.__ucafPhase='idle';window.__ucafRound=0;"
     "function P(s){window.__ucafLog.push(s);if(window.__ucafLog.length>400)window.__ucafLog.shift();}"
     // v2.1：芭芭农场 + 看广告集元宝 两类任务页都认
@@ -169,7 +216,7 @@ static NSString *UCInjectJS(void) {
     "function doClick(e,t,phase){try{P('CLICK['+phase+'] '+t);e.click();}catch(ex){P('clickErr '+ex);}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
     // v2.1：跳过/关闭按钮不受 isFarm 门控（穿山甲广告页在 csj/其他域，H5 跳过按钮也必须能点）
-    "window.__ucafTick=function(){try{if(!window.__ucafEnabled)return;var cs=cands();"
+    "window.__ucafTick=function(){try{if(!window.__ucafEnabled)return;if(!window.__ucafScene)return;var cs=cands();"
     // 优先级：领取 > 跳过/返回 > 看广告入口（避免重复点广告）
     "var claim=null,skip=null,ad=null;"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
@@ -279,7 +326,7 @@ static void ucDumpNativeTree(void) {
 }
 
 static void ucNativeTimerTick(void) {
-    if (!ucafEnabled) return;
+    if (!ucafEnabled || !ucSceneActive) return;   // 只在任务场景内点原生按钮
     static NSInteger dumpCounter = 0;
     NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
     for (UIWindow *w in wins) {
@@ -289,7 +336,6 @@ static void ucNativeTimerTick(void) {
     if (++dumpCounter % 8 == 0) ucDumpNativeTree();
 }
 
-static NSHashTable *allWebViews = nil;
 static IMP origInitFrameConfig = NULL;
 static IMP origInitConfig = NULL;
 static char kUCConfigInjected;
@@ -309,12 +355,15 @@ static void attachWebView(id obj) {
     UCLog([NSString stringWithFormat:@"attached WKWebView class=%@", NSStringFromClass([obj class])]);
 }
 static void ucPumpWebViewsOnce(void) {
+    ucRefreshSceneActive();   // v2.2：先刷新任务场景（决定秒过/点击是否允许）
     for (WKWebView *wv in [allWebViews allObjects]) {
         [wv evaluateJavaScript:@"window.__ucafInstalled?1:0" completionHandler:^(id r, NSError *e) {
             if (![r boolValue]) { [wv evaluateJavaScript:UCInjectJS() completionHandler:nil]; UCLog(@"fallback inject JS"); }
         }];
-        // 开关状态同步给页面 JS（每次 tick 都推，页面跳转新建 JS 上下文也能立刻纠正）
-        [wv evaluateJavaScript:(ucafEnabled ? @"window.__ucafEnabled=1;" : @"window.__ucafEnabled=0;") completionHandler:nil];
+        // 开关 + 场景状态同步给页面 JS（每次 tick 都推，页面跳转新建 JS 上下文也能立刻纠正）
+        NSString *gate = [NSString stringWithFormat:@"window.__ucafEnabled=%d;window.__ucafScene=%d;",
+                          ucafEnabled ? 1 : 0, ucSceneActive ? 1 : 0];
+        [wv evaluateJavaScript:gate completionHandler:nil];
         [wv evaluateJavaScript:@"window.__ucafLog&&window.__ucafLog.length?window.__ucafLog.join('\\n'):''" completionHandler:^(id result, NSError *err) {
             if ([result isKindOfClass:[NSString class]] && [result length]>0) UCLog([NSString stringWithFormat:@"JS>> %@", result]);
         }];
@@ -377,8 +426,10 @@ static void ucToggleEnabled(void) {
     [ud synchronize];
     UCLog([NSString stringWithFormat:@"TOGGLE -> %@", ucafEnabled ? @"ON" : @"OFF"]);
     ucRefreshFloatBtn();
+    NSString *gate = [NSString stringWithFormat:@"window.__ucafEnabled=%d;window.__ucafScene=%d;",
+                      ucafEnabled ? 1 : 0, ucSceneActive ? 1 : 0];
     for (WKWebView *wv in [allWebViews allObjects]) {
-        [wv evaluateJavaScript:(ucafEnabled ? @"window.__ucafEnabled=1;" : @"window.__ucafEnabled=0;") completionHandler:nil];
+        [wv evaluateJavaScript:gate completionHandler:nil];
     }
 }
 
