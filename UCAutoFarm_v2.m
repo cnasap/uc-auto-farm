@@ -391,6 +391,24 @@ static void attachWebView(id obj) {
 static void ucPumpWebViewsOnce(void) {
     ucRefreshSceneActive();   // v2.2：先刷新任务场景（决定秒过/点击是否允许）
     ucRotationTick();         // v2.3：跨任务轮转调度（农场↔元宝）
+    // v2.7 诊断：把当前所有 webview 的 URL 打出来（变化时、限频），定位“任务页没被识别”的问题
+    static NSString *lastURLDump = nil;
+    static NSTimeInterval lastURLDumpT = 0;
+    NSMutableArray *urlParts = [NSMutableArray array];
+    NSArray *wvs0 = [allWebViews allObjects];
+    for (NSUInteger i = 0; i < [wvs0 count] && i < 12; i++) {
+        WKWebView *w0 = wvs0[i];
+        NSString *u0 = w0.URL.absoluteString ?: @"(nil)";
+        if (u0.length > 110) u0 = [u0 substringToIndex:110];
+        [urlParts addObject:[NSString stringWithFormat:@"%@:%@", NSStringFromClass([w0 class]), u0]];
+    }
+    NSString *urlDump = [urlParts componentsJoinedByString:@" | "];
+    NSTimeInterval nowDump = [NSDate date].timeIntervalSince1970;
+    if (urlDump.length && ![urlDump isEqualToString:lastURLDump] && nowDump - lastURLDumpT > 3.0) {
+        lastURLDump = urlDump; lastURLDumpT = nowDump;
+        UCLog([NSString stringWithFormat:@"WEBVIEW URLS [%lu] scene=%d en=%d :: %@",
+               (unsigned long)[wvs0 count], ucSceneActive ? 1 : 0, ucafEnabled ? 1 : 0, urlDump]);
+    }
     for (WKWebView *wv in [allWebViews allObjects]) {
         [wv evaluateJavaScript:@"window.__ucafInstalled?1:0" completionHandler:^(id r, NSError *e) {
             if (![r boolValue]) { [wv evaluateJavaScript:UCInjectJS() completionHandler:nil]; UCLog(@"fallback inject JS"); }
@@ -448,8 +466,11 @@ static void ucRefreshFloatBtn(void) {
         UIColor *c = ucafEnabled ? [UIColor colorWithRed:0.09 green:0.66 blue:0.31 alpha:0.92]
                                  : [UIColor colorWithRed:0.45 green:0.45 blue:0.50 alpha:0.92];
         [ucFloatBtn setBackgroundColor:c];
-        [ucFloatBtn setTitle:(ucafEnabled ? @"开" : @"关") forState:UIControlStateNormal];
+        // v2.7：按钮文字改成“点击后的动作”，不再写当前状态。
+        // 旧版开着显示「开」，用户以为要点它启动，结果一点反而关掉（真机日志 TOGGLE -> OFF）。
+        [ucFloatBtn setTitle:(ucafEnabled ? @"停" : @"开") forState:UIControlStateNormal];
         [ucFloatBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [ucFloatBtn setAccessibilityLabel:(ucafEnabled ? @"点击停止自动任务" : @"点击开始自动任务")];
     };
     if ([NSThread isMainThread]) blk(); else dispatch_async(dispatch_get_main_queue(), blk);
 }
@@ -663,13 +684,13 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     fastPlayers = [NSMutableSet set];
     ucLastNat = [NSMutableDictionary dictionary];
     UCResetLog();
-    // v2.6：冷启动强制自动运行，悬浮钮只控制“本次进程”的停止/开始。
+    // v2.6/v2.7：冷启动强制自动运行，悬浮钮只控制“本次进程”的停止/开始。
     // 旧版本把关闭状态写进 NSUserDefaults，导致重装后仍显示 enabled=0、完全不做事。
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v2.6 (autostart + rotation-fix + force-finish) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v2.7 (label-fix + url-diag + autostart) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
