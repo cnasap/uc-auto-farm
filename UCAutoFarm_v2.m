@@ -147,15 +147,20 @@ static NSString *UCInjectJS(void) {
     "if(typeof window.__ucafEnabled==='undefined')window.__ucafEnabled=1;"
     "window.__ucafLog=[];window.__ucafPhase='idle';window.__ucafRound=0;"
     "function P(s){window.__ucafLog.push(s);if(window.__ucafLog.length>400)window.__ucafLog.shift();}"
-    "function isFarm(){var h=location.href||'';return h.indexOf('farm.uc.cn')>=0||h.indexOf('broccoli.uc.cn')>=0;}"
-    // 广告入口：点"看广告/看视频得肥料"
-    "var AD=['看广告','看视频','巨额肥料','去观看','看广告得','广告得肥料','领肥料看视频'];"
-    // 跳过/关闭：广告页上的跳过按钮（v2 新增，真实文案来自用户截图）
+    // v2.1：芭芭农场 + 看广告集元宝 两类任务页都认
+    // 农场：farm.uc.cn / broccoli.uc.cn；元宝任务中心：URL 含 task/welfare/yuanbao/猪猪 等关键词
+    "function isFarm(){var h=location.href||'';"
+    "return h.indexOf('farm.uc.cn')>=0||h.indexOf('broccoli.uc.cn')>=0"
+    "||/[?&/]task|welfare|yuanbao|pig|hongbao|宝箱|福利/.test(h);}"
+    // 广告入口：看广告得肥料 + UC看广告集元宝（去完成/开宝箱/限时浏览）
+    "var AD=['看广告','看视频','巨额肥料','去观看','看广告得','广告得肥料','领肥料看视频',"
+    "'去完成','去领取','开宝箱','开启宝箱','看广告集元宝','限时浏览','去浏览'];"
+    // 跳过/关闭：广告页跳过按钮（截图文案 + 元宝广告的右上角×）
     // 图1「跳过」→ 图2「残忍离开」→ 图3 任务完成发 800 肥料
     "var SKIP=['跳过','残忍离开','关闭广告','skip','Skip','×','✕','✖','返回农场','我知道了'];"
-    // 领取：广告播完后的领奖按钮
-    "var CLAIM=['领取','收取','收肥料','收获','开心收下','立即领取','领奖励','领取肥料'];"
-    "var EX=['已领取','已看完','明日','已完成','已获得','已收取','已达上限'];"
+    // 领取：广告播完后的领奖按钮（含元宝）
+    "var CLAIM=['领取','收取','收肥料','收获','开心收下','立即领取','领奖励','领取肥料','领元宝','收取元宝'];"
+    "var EX=['已领取','已看完','明日','已完成','已获得','已收取','已达上限','已领'];"
     "function cands(){var out=[];var els=document.querySelectorAll('button,a,div[role=button],span[role=button],[class*=btn],[class*=button],[class*=task],[class*=receive],[class*=claim],[class*=skip],[class*=close],[class*=ad]');"
     "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();"
     "if(!t||t.length>40||t.length<1)continue;out.push({e:e,t:t});}return out;}"
@@ -189,6 +194,7 @@ static NSString *UCInjectJS(void) {
 static NSArray<NSString *> *UCNativeKeywords(void) {
     // 用户截图实证：图1「跳过」→ 图2「残忍离开」→ 发800肥料
     // 补充穿山甲/常见广告 SDK 的跳过按钮变体文案
+    // 注意：不加「关闭」「×」等泛化词——原生层遍历所有窗口，会误点 UC 任意弹窗的关闭钮
     return @[@"跳过", @"残忍离开", @"跳过广告", @"关闭广告", @"不看了", @"放弃奖励"];
 }
 static NSString *ucNativeLabelText(UIView *v) {
