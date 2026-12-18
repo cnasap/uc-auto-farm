@@ -163,11 +163,13 @@ static NSString *UCInjectJS(void) {
     "function excluded(t){return match(t,EX);}"
     "function doClick(e,t,phase){try{P('CLICK['+phase+'] '+t);e.click();}catch(ex){P('clickErr '+ex);}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
-    "window.__ucafTick=function(){try{if(!window.__ucafEnabled)return;if(!isFarm())return;var cs=cands();"
+    // v2.1：跳过/关闭按钮不受 isFarm 门控（穿山甲广告页在 csj/其他域，H5 跳过按钮也必须能点）
+    "window.__ucafTick=function(){try{if(!window.__ucafEnabled)return;var cs=cands();"
     // 优先级：领取 > 跳过/返回 > 看广告入口（避免重复点广告）
     "var claim=null,skip=null,ad=null;"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
-    "if(!claim&&match(t,CLAIM))claim=cs[i];else if(!skip&&match(t,SKIP))skip=cs[i];else if(!ad&&match(t,AD))ad=cs[i];}"
+    // 农场域：三类都点；非农场域（穿山甲广告页）：只点跳过/关闭，绝不点领取/广告入口
+    "if(!claim&&match(t,CLAIM)){if(isFarm())claim=cs[i];}else if(!skip&&match(t,SKIP))skip=cs[i];else if(!ad&&match(t,AD)){if(isFarm())ad=cs[i];}}"
     "if(claim){window.__ucafPhase='claim';doClick(claim.e,claim.t,'claim');window.__ucafRound++;P('ROUND '+window.__ucafRound+' DONE');return;}"
     "if(skip){window.__ucafPhase='skip';doClick(skip.e,skip.t,'skip');return;}"
     "if(ad&&window.__ucafPhase!=='watching'){window.__ucafPhase='watching';doClick(ad.e,ad.t,'ad');return;}"
@@ -185,16 +187,29 @@ static NSString *UCInjectJS(void) {
 #pragma mark - 模块4：原生 UIKit 点击器（广告叠层的「跳过」「残忍离开」——截图确认）
 
 static NSArray<NSString *> *UCNativeKeywords(void) {
-    return @[@"跳过", @"残忍离开"];
+    // 用户截图实证：图1「跳过」→ 图2「残忍离开」→ 发800肥料
+    // 补充穿山甲/常见广告 SDK 的跳过按钮变体文案
+    return @[@"跳过", @"残忍离开", @"跳过广告", @"关闭广告", @"不看了", @"放弃奖励"];
 }
 static NSString *ucNativeLabelText(UIView *v) {
-    if ([v isKindOfClass:[UILabel class]]) return [(UILabel *)v text];
+    if ([v isKindOfClass:[UILabel class]]) {
+        UILabel *l = (UILabel *)v;
+        NSString *t = l.text;
+        if (!t.length) t = l.attributedText.string;   // 穿山甲常用富文本
+        if (!t.length) t = l.accessibilityLabel;      // 无文字时用无障碍标签
+        return t;
+    }
     if ([v isKindOfClass:[UIButton class]]) {
         UIButton *b = (UIButton *)v;
         NSString *t = [b titleForState:UIControlStateNormal];
+        if (!t.length) t = [b attributedTitleForState:UIControlStateNormal].string;
         if (!t.length) t = b.titleLabel.text;
+        if (!t.length) t = b.accessibilityLabel;
         return t;
     }
+    // 任意自定义 view 的无障碍标签（穿山甲绘制型跳过按钮的兜底）
+    NSString *al = v.accessibilityLabel;
+    if (al.length) return al;
     return nil;
 }
 static void ucFireTap(UIView *v, NSString *txt) {
@@ -234,12 +249,38 @@ static BOOL ucScanNative(UIView *v, NSString *txt) {
     }
     return NO;
 }
+// v2.1 诊断：周期性 dump 屏幕上文字控件，供定位穿山甲真实按钮（限频）
+static void ucCollectLabels(UIView *v, NSMutableArray<NSString *> *out, NSInteger *pcount) {
+    if (!v || *pcount >= 60) return;
+    if (v.hidden || v.alpha < 0.01) return;
+    NSString *t = ucNativeLabelText(v);
+    if (t.length && t.length <= 24) {
+        [out addObject:[NSString stringWithFormat:@"%@='%@'", NSStringFromClass([v class]), t]];
+    }
+    for (UIView *sub in v.subviews) ucCollectLabels(sub, out, pcount);
+}
+static void ucDumpNativeTree(void) {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    NSInteger cnt = 0;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden) continue;
+        ucCollectLabels(w, out, &cnt);
+    }
+    if (out.count) {
+        UCLog([NSString stringWithFormat:@"NATIVE DUMP (%lu): %@", (unsigned long)out.count,
+               [out componentsJoinedByString:@" | "]]);
+    }
+}
+
 static void ucNativeTimerTick(void) {
     if (!ucafEnabled) return;
+    static NSInteger dumpCounter = 0;
     NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
     for (UIWindow *w in wins) {
         if (ucScanNative(w, @"")) break;
     }
+    // 每 8 次（≈8秒）dump 一次控件树，便于定位穿山甲真实按钮
+    if (++dumpCounter % 8 == 0) ucDumpNativeTree();
 }
 
 static NSHashTable *allWebViews = nil;
@@ -261,31 +302,33 @@ static void attachWebView(id obj) {
     [allWebViews addObject:obj];
     UCLog([NSString stringWithFormat:@"attached WKWebView class=%@", NSStringFromClass([obj class])]);
 }
-static void startTimer(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-        dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC), 3*NSEC_PER_SEC, 0);
-        dispatch_source_set_event_handler(t, ^{
-            for (WKWebView *wv in [allWebViews allObjects]) {
-                [wv evaluateJavaScript:@"window.__ucafInstalled?1:0" completionHandler:^(id r, NSError *e) {
-                    if (![r boolValue]) { [wv evaluateJavaScript:UCInjectJS() completionHandler:nil]; UCLog(@"fallback inject JS"); }
-                }];
-                // 开关状态同步给页面 JS（每次 tick 都推，页面跳转新建 JS 上下文也能立刻纠正）
-                [wv evaluateJavaScript:(ucafEnabled ? @"window.__ucafEnabled=1;" : @"window.__ucafEnabled=0;") completionHandler:nil];
-                [wv evaluateJavaScript:@"window.__ucafLog&&window.__ucafLog.length?window.__ucafLog.join('\\n'):''" completionHandler:^(id result, NSError *err) {
-                    if ([result isKindOfClass:[NSString class]] && [result length]>0) UCLog([NSString stringWithFormat:@"JS>> %@", result]);
-                }];
-                [wv evaluateJavaScript:@"window.__ucafDump?window.__ucafDump():''" completionHandler:^(id result, NSError *err) {
-                    static NSString *lastDump = nil;
-                    if ([result isKindOfClass:[NSString class]] && [result length]>0 && ![result isEqualToString:lastDump]) {
-                        lastDump = result; UCLog([NSString stringWithFormat:@"DOM>> %@", result]);
-                    }
-                }];
+static void ucPumpWebViewsOnce(void) {
+    for (WKWebView *wv in [allWebViews allObjects]) {
+        [wv evaluateJavaScript:@"window.__ucafInstalled?1:0" completionHandler:^(id r, NSError *e) {
+            if (![r boolValue]) { [wv evaluateJavaScript:UCInjectJS() completionHandler:nil]; UCLog(@"fallback inject JS"); }
+        }];
+        // 开关状态同步给页面 JS（每次 tick 都推，页面跳转新建 JS 上下文也能立刻纠正）
+        [wv evaluateJavaScript:(ucafEnabled ? @"window.__ucafEnabled=1;" : @"window.__ucafEnabled=0;") completionHandler:nil];
+        [wv evaluateJavaScript:@"window.__ucafLog&&window.__ucafLog.length?window.__ucafLog.join('\\n'):''" completionHandler:^(id result, NSError *err) {
+            if ([result isKindOfClass:[NSString class]] && [result length]>0) UCLog([NSString stringWithFormat:@"JS>> %@", result]);
+        }];
+        [wv evaluateJavaScript:@"window.__ucafDump?window.__ucafDump():''" completionHandler:^(id result, NSError *err) {
+            static NSString *lastDump = nil;
+            if ([result isKindOfClass:[NSString class]] && [result length]>0 && ![result isEqualToString:lastDump]) {
+                lastDump = result; UCLog([NSString stringWithFormat:@"DOM>> %@", result]);
             }
-        });
-        dispatch_resume(t);
-    });
+        }];
+    }
+}
+// v2.1：GCD dispatch_source 定时器在本注入环境不触发（真机日志证实），改 NSTimer + CommonModes
+static void startTimer(void) {
+    static NSTimer *t = nil;
+    if (t) return;
+    t = [NSTimer timerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *tm){
+        if (ucafEnabled) ucPumpWebViewsOnce();
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
+    UCLog(@"NSTimer webview pump started (2s)");
 }
 
 #pragma mark - 模块5：悬浮开关（可拖动小圆钮，点一下切换 自动/手动）
@@ -337,12 +380,24 @@ static void ucEnsureFloatWindow(void) {
     if (ucFloatWin) return;
     if (@available(iOS 13.0, *)) {
         UIWindowScene *scene = nil;
+        NSUInteger sceneCount = 0;
         for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
             if (![s isKindOfClass:[UIWindowScene class]]) continue;
+            sceneCount++;
             if (s.activationState == UISceneActivationStateForegroundActive) { scene = (UIWindowScene *)s; break; }
             if (!scene) scene = (UIWindowScene *)s;
         }
-        if (!scene) return;
+        if (!scene) {
+            // v2.1 诊断：每秒限打一次，避免刷屏；让用户回传时能看到卡在 scene 这一步
+            static NSTimeInterval lastNoSceneLog = 0;
+            NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+            if (now - lastNoSceneLog > 5.0) {
+                lastNoSceneLog = now;
+                UCLog([NSString stringWithFormat:@"float WAIT scene: connectedScenes=%lu windowScenes=%lu",
+                       (unsigned long)[UIApplication sharedApplication].connectedScenes.count, (unsigned long)sceneCount]);
+            }
+            return;
+        }
         CGFloat sz = 56;
         CGRect sb = scene.screen.bounds;
         UIWindow *w = [[UIWindow alloc] initWithWindowScene:scene];
@@ -409,17 +464,27 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
         UCLog(@"swizzled initWithConfiguration:");
     }
     startTimer();
-    // 模块4：原生 UI 扫描定时器（1s），专门点广告叠层的「跳过」「残忍离开」
-    dispatch_source_t nt = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(nt, dispatch_time(DISPATCH_TIME_NOW, 1*NSEC_PER_SEC), 1*NSEC_PER_SEC, 0);
-    dispatch_source_set_event_handler(nt, ^{ ucNativeTimerTick(); });
-    dispatch_resume(nt);
 
-    // 模块5：悬浮开关（等 UIWindowScene 就绪后创建，每秒重试直到成功）
-    dispatch_source_t ft = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(ft, dispatch_time(DISPATCH_TIME_NOW, 1*NSEC_PER_SEC), 1*NSEC_PER_SEC, 0);
-    dispatch_source_set_event_handler(ft, ^{ ucEnsureFloatWindow(); });
-    dispatch_resume(ft);
+    // v2.1：原生扫描 + 悬浮开关也改 static NSTimer（GCD 局部 source 被 ARC 释放→不触发）
+    static NSTimer *ntimer = nil, *ftimer = nil;
+    if (!ntimer) {
+        ntimer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *tm){
+            if (ucafEnabled) ucNativeTimerTick();
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:ntimer forMode:NSRunLoopCommonModes];
+    }
+    if (!ftimer) {
+        ftimer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *tm){
+            ucEnsureFloatWindow();
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:ftimer forMode:NSRunLoopCommonModes];
+    }
 
-    UCLog(@"=== hooks installed, open UC farm page now ===");
+    // 兜底：UI 生命周期事件一到就立刻再试一次（scene 就绪信号）
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+        object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){
+            ucEnsureFloatWindow();
+        }];
+
+    UCLog(@"=== hooks installed (v2.1 NSTimer), open UC farm page now ===");
 }
