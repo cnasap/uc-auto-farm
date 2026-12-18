@@ -238,6 +238,8 @@ static NSString *UCInjectJS(void) {
     "window.__ucafLog=[];window.__ucafPhase='idle';window.__ucafRound=0;window.__ucafClicked={};window.__ucafNoMore=0;"
     // v2.9：广告返回完成判定所需状态（原生跳过时间戳 + 进入广告时的任务计数快照）
     "window.__ucafNativeSkip=0;window.__ucafAdSig='';"
+    // v3.0：任务轮换——按「任务行」去重，依次点每个任务，不再死盯第一个「去完成」
+    "window.__ucafTaskKeys={};window.__ucafTaskCursor=0;window.__ucafTaskLast=0;"
     "function P(s){window.__ucafLog.push(s);if(window.__ucafLog.length>400)window.__ucafLog.shift();}"
     // v2.1：芭芭农场 + 看广告集元宝 两类任务页都认
     // 农场：farm.uc.cn / broccoli.uc.cn；元宝任务中心：URL 含 task/welfare/yuanbao/猪猪 等关键词
@@ -257,6 +259,12 @@ static NSString *UCInjectJS(void) {
     "function cands(){var out=[];var els=document.querySelectorAll('button,a,div[role=button],span[role=button],[class*=btn],[class*=button],[class*=task],[class*=receive],[class*=claim],[class*=skip],[class*=close],[class*=ad]');"
     "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();"
     "if(!t||t.length>40||t.length<1)continue;out.push({e:e,t:t});}return out;}"
+    // v3.0：从「去完成」按钮往上找任务行标题，作为去重的 task key。
+    // DOM 里每个任务有 2 个重复「去完成」+ 1 个长父节点；用 rowKey 才能一个任务只算一次。
+    "function rowKey(e){var n=e;for(var i=0;i<7&&n;i++){var t=(n.innerText||n.textContent||'').replace(/\\s+/g,' ').trim();"
+    "if(/已领|已核销|待核销|已完成|邀人助力|10\\/10|短剧|片库|下载|安装|去UC|补贴|去参与/.test(t))return '';"
+    "if(t.length>8&&t.length<120&&(/\\d+\\/\\d+/.test(t)||/\\+\\d+/.test(t)))return t;n=n.parentElement;}"
+    "return (e.innerText||e.textContent||'').trim();}"
     "function match(t,arr){for(var k=0;k<arr.length;k++){if(t.indexOf(arr[k])>=0)return true;}return false;}"
     "function excluded(t){return match(t,EX);}"
     "function doClick(e,t,phase){try{var nw=Date.now();if(window.__ucafClicked[t]&&nw-window.__ucafClicked[t]<8000)return;window.__ucafClicked[t]=nw;"
@@ -277,22 +285,27 @@ static NSString *UCInjectJS(void) {
     "if(done){window.__ucafRound++;window.__ucafPhase='idle';window.__ucafNativeSkip=0;window.__ucafAdSig='';"
     "P('ROUND '+window.__ucafRound+' DONE (ad returned)');return;}}"
     "var cs=cands();"
-    // 优先级：领取 > 跳过/返回 > 看广告入口（避免重复点广告）
-    "var claim=null,skip=null,ad=null;"
+    // v3.0：领取 > 跳过/返回 > 任务列表（按任务行去重后轮流点）
+    "var claim=null,skip=null,ads=[],seen={};"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
-    // 农场域：三类都点；非农场域（穿山甲广告页）：只点跳过/关闭，绝不点领取/广告入口
-    "if(!claim&&t.length<=8&&match(t,CLAIM)){if(isFarm())claim=cs[i];}else if(!skip&&match(t,SKIP))skip=cs[i];else if(!ad&&match(t,AD)){if(isFarm())ad=cs[i];}}"
+    "if(!claim&&t.length<=8&&match(t,CLAIM)){if(isFarm())claim=cs[i];}"
+    "else if(!skip&&match(t,SKIP))skip=cs[i];"
+    "else if(match(t,AD)&&isFarm()){var k=rowKey(cs[i].e);if(k&&!seen[k]){seen[k]=1;ads.push({e:cs[i].e,t:t,k:k});}}}"
     "if(claim){window.__ucafPhase='claim';doClick(claim.e,claim.t,'claim');window.__ucafRound++;P('ROUND '+window.__ucafRound+' DONE');return;}"
     "if(skip){window.__ucafPhase='skip';doClick(skip.e,skip.t,'skip');return;}"
-    "if(ad&&window.__ucafPhase!=='watching'){window.__ucafPhase='watching';window.__ucafNativeSkip=0;"
+    "window.__ucafTaskCount=ads.length;"
+    "if(ads.length&&window.__ucafPhase!=='watching'&&Date.now()-window.__ucafTaskLast>1500){"
+    "var pick=ads[window.__ucafTaskCursor%ads.length];"
+    "window.__ucafTaskCursor=(window.__ucafTaskCursor+1)%ads.length;window.__ucafTaskLast=Date.now();"
+    "window.__ucafPhase='watching';window.__ucafNativeSkip=0;"
     "window.__ucafAdSig=(body.match(/\\d+\\/\\d+/g)||[]).join(',');"
-    "doClick(ad.e,ad.t,'ad');return;}"
+    "doClick(pick.e,pick.k,'ad');return;}"
     "}catch(e){P('tickErr '+e);}};"
     // v2.9：兜底从 30s 缩到 10s；正常路径由原生跳过通知/计数变化秒级完成
     "setInterval(function(){if(window.__ucafPhase==='watching'){P('watch-timeout reset');window.__ucafPhase='idle';}},10000);"
     "setInterval(window.__ucafTick,2000);"
     // dump：把当前页所有按钮文本导出（供用户回传精确 selector；只在农场页）
-    "window.__ucafDump=function(){if(!isFarm())return '';var a=['URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore];"
+    "window.__ucafDump=function(){if(!isFarm())return '';var a=['URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor];"
     "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push('EL['+i+']='+cs[i].t);return a.join('\\n');};"
     "P('INSTALLED v2 '+location.href);"
     "})();";
@@ -733,7 +746,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v2.9 (round-complete + skip-notify + x600) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.0 (task-cycle + round-complete + x600) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
