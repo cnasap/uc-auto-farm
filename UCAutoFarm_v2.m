@@ -1,0 +1,323 @@
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <objc/runtime.h>
+
+/*
+ * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
+ * ============================================================================
+ * 底座：UCAutoFarm v1.1（WKWebView pre-init JS 注入 + 状态机）
+ * 合并来源：
+ *   [1] goodbyeads（CydiaSubstrate 去广告版）—— 移植其核心 hook 到原生 runtime：
+ *       -hook AVPlayer setRate:  → 视频广告强制高倍速（秒过时长）
+ *       -hook NSURL URLWithString: → 拦截广告域名（白名单放行 farm.uc.cn 发奖 API）
+ *   [2] AntForestPort v3.3.2 —— 借鉴其自动点击状态机思路（点广告→跳过→返回→领取→循环）
+ *
+ * 目标 H5：UC 芭芭农场 farm.uc.cn / broccoli.uc.cn，视频广告判定在客户端（用户实测
+ *          goodbyeads 注入 UC 可秒过且领奖），故秒过+自动点击链路成立。
+ *
+ * 重要：只自动点击与秒过时长，不伪造 sign、不伪造服务端回调。
+ *       服务端 sign 由 H5 运行时生成；本插件让"看广告→领奖"全流程无人值守。
+ */
+
+#pragma mark - 日志
+
+static NSString *UCLogPath(void) {
+    static NSString *p = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        p = [doc stringByAppendingPathComponent:@"uc_autofarm.log"];
+    });
+    return p;
+}
+static void UCLog(NSString *msg) {
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
+    const char *path = [UCLogPath() UTF8String];
+    FILE *f = fopen(path, "a+");
+    if (f) { fwrite([line UTF8String], 1, [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding], f); fclose(f); }
+    NSLog(@"[UCAutoFarm] %@", msg);
+}
+static void UCResetLog(void) { fclose(fopen([UCLogPath() UTF8String], "w")); }
+
+#pragma mark - 配置（可在下方常量调整）
+
+// 秒过倍率：AVPlayer 播放速率强制放大。20 足够"秒过"又不至于瞬间结束导致 H5 不认。
+static float const kUCFastRate = 20.0f;
+// 是否启用 NSURL 广告域名拦截（默认开；若发现领不到奖可关掉，只留 AVPlayer 秒过）
+static BOOL const kUCBlockAdDomain = YES;
+// 广告域名黑名单（子串匹配）。只拦这些，绝不碰 farm.uc.cn / broccoli.uc.cn 业务域。
+static NSArray<NSString *> *UCAdDomains(void) {
+    return @[@"coral-task.uc.cn", @"ad.uc.cn", @"ads.uc.cn", @"union.uc.cn",
+             @"pangolin", @"csj", @"gdt.qq.com", @"qzs.qq.com", @"e.qq.com",
+             @"admaster", @"miaozhen", @"adu.uc.cn", @"track.uc.cn"];
+}
+// 业务白名单（命中这些直接放行，优先级高于黑名单）
+static NSArray<NSString *> *UCBizDomains(void) {
+    return @[@"farm.uc.cn", @"broccoli.uc.cn", @"m.uc.cn", @"h5api.m.taobao.com", @"tbapi.uc.cn"];
+}
+
+#pragma mark - 模块1：AVPlayer 秒过视频广告（移植 goodbyeads，改原生 runtime）
+
+static IMP origSetRate = NULL;
+static IMP origRate = NULL;
+static NSMutableSet *fastPlayers = nil;  // 已被加速的 player（指针字符串）
+
+static BOOL UCIsFastPlayer(AVPlayer *p) {
+    if (!p) return NO;
+    NSString *key = [NSString stringWithFormat:@"%p", p];
+    @synchronized (fastPlayers) { return [fastPlayers containsObject:key]; }
+}
+static void UCMarkFastPlayer(AVPlayer *p) {
+    if (!p) return;
+    NSString *key = [NSString stringWithFormat:@"%p", p];
+    @synchronized (fastPlayers) { [fastPlayers addObject:key]; }
+}
+
+static void installAVPlayerHook(void) {
+    Class cls = [AVPlayer class];
+    Method ms = class_getInstanceMethod(cls, @selector(setRate:));
+    if (ms && !origSetRate) {
+        origSetRate = method_getImplementation(ms);
+        method_setImplementation(ms, imp_implementationWithBlock(^(AVPlayer *self, float rate) {
+            // 对 rate>0 的 player 加速（避免影响暂停/非播放状态）
+            if (rate > 0.0f) {
+                if (!UCIsFastPlayer(self)) {
+                    UCMarkFastPlayer(self);
+                    UCLog([NSString stringWithFormat:@"AVPlayer fast-forward: %.2f -> %.2f", rate, kUCFastRate]);
+                }
+                rate = kUCFastRate;
+            }
+            ((void (*)(id, SEL, float))origSetRate)(self, @selector(setRate:), rate);
+        }));
+        UCLog(@"swizzled AVPlayer setRate:");
+    }
+    // rate getter：对已加速 player 回报高倍速（部分 H5/SDK 读 rate 判断进度）
+    Method mr = class_getInstanceMethod(cls, @selector(rate));
+    if (mr && !origRate) {
+        origRate = method_getImplementation(mr);
+        method_setImplementation(mr, imp_implementationWithBlock(^float(AVPlayer *self) {
+            if (UCIsFastPlayer(self)) return kUCFastRate;
+            return ((float (*)(id, SEL))origRate)(self, @selector(rate));
+        }));
+        UCLog(@"swizzled AVPlayer rate");
+    }
+}
+
+#pragma mark - 模块2：NSURL 广告域名拦截（移植 goodbyeads，白名单保护发奖 API）
+
+static IMP origURLWithString = NULL;
+static void installNSURLHook(void) {
+    if (!kUCBlockAdDomain) return;
+    Method m = class_getClassMethod([NSURL class], @selector(URLWithString:));
+    if (m && !origURLWithString) {
+        origURLWithString = method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^id(id self, NSString *s) {
+            if ([s isKindOfClass:[NSString class]]) {
+                for (NSString *biz in UCBizDomains()) {
+                    if ([s rangeOfString:biz].location != NSNotFound) {
+                        return ((id (*)(id, SEL, id))origURLWithString)(self, @selector(URLWithString:), s);
+                    }
+                }
+                for (NSString *ad in UCAdDomains()) {
+                    if ([s rangeOfString:ad].location != NSNotFound) {
+                        UCLog([NSString stringWithFormat:@"BLOCK ad URL: %@", [s substringToIndex:MIN((NSUInteger)90, s.length)]]);
+                        // 返回 1x1 透明图，避免加载失败影响 H5 流程
+                        return ((id (*)(id, SEL, id))origURLWithString)(self, @selector(URLWithString:), @"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+                    }
+                }
+            }
+            return ((id (*)(id, SEL, id))origURLWithString)(self, @selector(URLWithString:), s);
+        }));
+        UCLog(@"swizzled NSURL +URLWithString: (ad domains blocked, biz whitelisted)");
+    }
+}
+
+#pragma mark - 模块3：WKWebView JS 注入 + 自动点击状态机（v1.1 底座 + AntForestPort 思路）
+
+static NSString *UCInjectJS(void) {
+    return @"(function(){"
+    "if(window.__ucafInstalled){return;}window.__ucafInstalled=true;"
+    "window.__ucafLog=[];window.__ucafPhase='idle';window.__ucafRound=0;"
+    "function P(s){window.__ucafLog.push(s);if(window.__ucafLog.length>400)window.__ucafLog.shift();}"
+    "function isFarm(){var h=location.href||'';return h.indexOf('farm.uc.cn')>=0||h.indexOf('broccoli.uc.cn')>=0;}"
+    // 广告入口：点"看广告/看视频得肥料"
+    "var AD=['看广告','看视频','巨额肥料','去观看','看广告得','广告得肥料','领肥料看视频'];"
+    // 跳过/关闭：广告页上的跳过按钮（v2 新增，真实文案来自用户截图）
+    // 图1「跳过」→ 图2「残忍离开」→ 图3 任务完成发 800 肥料
+    "var SKIP=['跳过','残忍离开','关闭广告','skip','Skip','×','✕','✖','返回农场','我知道了'];"
+    // 领取：广告播完后的领奖按钮
+    "var CLAIM=['领取','收取','收肥料','收获','开心收下','立即领取','领奖励','领取肥料'];"
+    "var EX=['已领取','已看完','明日','已完成','已获得','已收取','已达上限'];"
+    "function cands(){var out=[];var els=document.querySelectorAll('button,a,div[role=button],span[role=button],[class*=btn],[class*=button],[class*=task],[class*=receive],[class*=claim],[class*=skip],[class*=close],[class*=ad]');"
+    "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();"
+    "if(!t||t.length>40||t.length<1)continue;out.push({e:e,t:t});}return out;}"
+    "function match(t,arr){for(var k=0;k<arr.length;k++){if(t.indexOf(arr[k])>=0)return true;}return false;}"
+    "function excluded(t){return match(t,EX);}"
+    "function doClick(e,t,phase){try{P('CLICK['+phase+'] '+t);e.click();}catch(ex){P('clickErr '+ex);}}"
+    // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
+    "window.__ucafTick=function(){try{if(!isFarm())return;var cs=cands();"
+    // 优先级：领取 > 跳过/返回 > 看广告入口（避免重复点广告）
+    "var claim=null,skip=null,ad=null;"
+    "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
+    "if(!claim&&match(t,CLAIM))claim=cs[i];else if(!skip&&match(t,SKIP))skip=cs[i];else if(!ad&&match(t,AD))ad=cs[i];}"
+    "if(claim){window.__ucafPhase='claim';doClick(claim.e,claim.t,'claim');window.__ucafRound++;P('ROUND '+window.__ucafRound+' DONE');return;}"
+    "if(skip){window.__ucafPhase='skip';doClick(skip.e,skip.t,'skip');return;}"
+    "if(ad&&window.__ucafPhase!=='watching'){window.__ucafPhase='watching';doClick(ad.e,ad.t,'ad');return;}"
+    "}catch(e){P('tickErr '+e);}};"
+    // 防止 phase=watching 卡死：30s 后重置回 idle 允许下一轮
+    "setInterval(function(){if(window.__ucafPhase==='watching'){P('watch-timeout reset');window.__ucafPhase='idle';}},30000);"
+    "setInterval(window.__ucafTick,2000);"
+    // dump：把当前页所有按钮文本导出（供用户回传精确 selector；只在农场页）
+    "window.__ucafDump=function(){if(!isFarm())return '';var a=['URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound];"
+    "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push('EL['+i+']='+cs[i].t);return a.join('\\n');};"
+    "P('INSTALLED v2 '+location.href);"
+    "})();";
+}
+
+#pragma mark - 模块4：原生 UIKit 点击器（广告叠层的「跳过」「残忍离开」——截图确认）
+
+static NSArray<NSString *> *UCNativeKeywords(void) {
+    return @[@"跳过", @"残忍离开"];
+}
+static NSString *ucNativeLabelText(UIView *v) {
+    if ([v isKindOfClass:[UILabel class]]) return [(UILabel *)v text];
+    if ([v isKindOfClass:[UIButton class]]) {
+        UIButton *b = (UIButton *)v;
+        NSString *t = [b titleForState:UIControlStateNormal];
+        if (!t.length) t = b.titleLabel.text;
+        return t;
+    }
+    return nil;
+}
+static void ucFireTap(UIView *v, NSString *txt) {
+    UIView *cur = v;
+    for (int i = 0; i < 8 && cur; i++) {
+        if ([cur isKindOfClass:[UIControl class]]) {
+            [(UIControl *)cur sendActionsForControlEvents:UIControlEventTouchUpInside];
+            UCLog([NSString stringWithFormat:@"NATIVE TAP ctrl=%@ text=%@", NSStringFromClass([cur class]), txt]);
+            return;
+        }
+        cur = cur.superview;
+    }
+    BOOL ok = [v accessibilityActivate];
+    UCLog([NSString stringWithFormat:@"NATIVE a11y=%d class=%@ text=%@", ok, NSStringFromClass([v class]), txt]);
+}
+static NSMutableDictionary *ucLastNat = nil;  // text -> last click ts
+
+static BOOL ucScanNative(UIView *v, NSString *txt) {
+    if (!v || v.hidden || v.alpha < 0.01) return NO;
+    NSString *t = ucNativeLabelText(v);
+    if (t.length >= 2 && t.length <= 20) {
+        NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        for (NSString *kw in UCNativeKeywords()) {
+            if ([trim isEqualToString:kw] || [trim rangeOfString:kw].location != NSNotFound) {
+                double now = [NSDate date].timeIntervalSince1970;
+                double last = [ucLastNat[kw] doubleValue];
+                if (now - last < 2.0) return NO;   // 防连点
+                ucLastNat[kw] = @(now);
+                UCLog([NSString stringWithFormat:@"NATIVE FOUND '%@' class=%@", trim, NSStringFromClass([v class])]);
+                ucFireTap(v, trim);
+                return YES;
+            }
+        }
+    }
+    for (UIView *sub in v.subviews) {
+        if (ucScanNative(sub, txt)) return YES;
+    }
+    return NO;
+}
+static void ucNativeTimerTick(void) {
+    NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
+    for (UIWindow *w in wins) {
+        if (ucScanNative(w, "")) break;
+    }
+}
+
+static NSHashTable *allWebViews = nil;
+static IMP origInitFrameConfig = NULL;
+static IMP origInitConfig = NULL;
+static char kUCConfigInjected;
+
+static void injectScriptIntoConfig(WKWebViewConfiguration *config) {
+    if (!config || objc_getAssociatedObject(config, &kUCConfigInjected)) return;
+    objc_setAssociatedObject(config, &kUCConfigInjected, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    WKUserScript *us = [[WKUserScript alloc] initWithSource:UCInjectJS()
+                                              injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
+                                           forMainFrameOnly:NO];
+    [config.userContentController addUserScript:us];
+    UCLog(@"userScript added to configuration (pre-init)");
+}
+static void attachWebView(id obj) {
+    if (![obj isKindOfClass:[WKWebView class]]) return;
+    [allWebViews addObject:obj];
+    UCLog([NSString stringWithFormat:@"attached WKWebView class=%@", NSStringFromClass([obj class])]);
+}
+static void startTimer(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC), 3*NSEC_PER_SEC, 0);
+        dispatch_source_set_event_handler(t, ^{
+            for (WKWebView *wv in [allWebViews allObjects]) {
+                [wv evaluateJavaScript:@"window.__ucafInstalled?1:0" completionHandler:^(id r, NSError *e) {
+                    if (![r boolValue]) { [wv evaluateJavaScript:UCInjectJS() completionHandler:nil]; UCLog(@"fallback inject JS"); }
+                }];
+                [wv evaluateJavaScript:@"window.__ucafLog&&window.__ucafLog.length?window.__ucafLog.join('\\n'):''" completionHandler:^(id result, NSError *err) {
+                    if ([result isKindOfClass:[NSString class]] && [result length]>0) UCLog([NSString stringWithFormat:@"JS>> %@", result]);
+                }];
+                [wv evaluateJavaScript:@"window.__ucafDump?window.__ucafDump():''" completionHandler:^(id result, NSError *err) {
+                    static NSString *lastDump = nil;
+                    if ([result isKindOfClass:[NSString class]] && [result length]>0 && ![result isEqualToString:lastDump]) {
+                        lastDump = result; UCLog([NSString stringWithFormat:@"DOM>> %@", result]);
+                    }
+                }];
+            }
+        });
+        dispatch_resume(t);
+    });
+}
+
+#pragma mark - 构造函数
+
+__attribute__((constructor)) static void UCAutoFarmInit(void) {
+    allWebViews = [NSHashTable weakObjectsHashTable];
+    fastPlayers = [NSMutableSet set];
+    ucLastNat = [NSMutableDictionary dictionary];
+    UCResetLog();
+    UCLog(@"=== UCAutoFarm v2 (秒过广告+自动集肥料) loaded ===");
+
+    // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
+    installAVPlayerHook();
+    installNSURLHook();
+
+    // 模块3：WKWebView hook + JS 状态机
+    Class wk = [WKWebView class];
+    Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
+    if (m1) {
+        origInitFrameConfig = method_getImplementation(m1);
+        method_setImplementation(m1, imp_implementationWithBlock(^id(id self, CGRect frame, id config) {
+            injectScriptIntoConfig(config);
+            id obj = ((id (*)(id, SEL, CGRect, id))origInitFrameConfig)(self, @selector(initWithFrame:configuration:), frame, config);
+            attachWebView(obj); return obj;
+        }));
+        UCLog(@"swizzled initWithFrame:configuration:");
+    }
+    Method m2 = class_getInstanceMethod(wk, @selector(initWithConfiguration:));
+    if (m2) {
+        origInitConfig = method_getImplementation(m2);
+        method_setImplementation(m2, imp_implementationWithBlock(^id(id self, id config) {
+            injectScriptIntoConfig(config);
+            id obj = ((id (*)(id, SEL, id))origInitConfig)(self, @selector(initWithConfiguration:), config);
+            attachWebView(obj); return obj;
+        }));
+        UCLog(@"swizzled initWithConfiguration:");
+    }
+    startTimer();
+    // 模块4：原生 UI 扫描定时器（1s），专门点广告叠层的「跳过」「残忍离开」
+    dispatch_source_t nt = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(nt, dispatch_time(DISPATCH_TIME_NOW, 1*NSEC_PER_SEC), 1*NSEC_PER_SEC, 0);
+    dispatch_source_set_event_handler(nt, ^{ ucNativeTimerTick(); });
+    dispatch_resume(nt);
+    UCLog(@"=== hooks installed, open UC farm page now ===");
+}
