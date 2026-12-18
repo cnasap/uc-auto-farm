@@ -263,7 +263,8 @@ static NSString *UCInjectJS(void) {
     // DOM 里每个任务有 2 个重复「去完成」+ 1 个长父节点；用 rowKey 才能一个任务只算一次。
     "function rowKey(e){var n=e;for(var i=0;i<7&&n;i++){var t=(n.innerText||n.textContent||'').replace(/\\s+/g,' ').trim();"
     // v3.1：只保留 UC 站内可完成的任务；外部 App/下载/体验类点了也完不成，直接跳过。
-    "if(/已领|已核销|待核销|已完成|邀人助力|10\\/10|短剧|小说|下载|安装|斗地主|头条|支付宝|美团|桌面组件|千问|去已有|人加购|体验15秒得|补贴|去参与/.test(t))return '';"
+    // v3.2：禁止一切跳转类任务（外链/外部 App/访问/逛/搜索/体验），只保留站内看视频/看广告。
+    "if(/已领|已核销|待核销|已完成|邀人助力|10\\/10|短剧|小说|下载|安装|斗地主|头条|支付宝|美团|桌面组件|千问|去已有|人加购|体验|跳转|打开|访问|逛|淘宝|商品|搜索|客户端|APP|app|去UC|片库|补贴|去参与/.test(t))return '';"
     "if(t.length>8&&t.length<120&&(/\\d+\\/\\d+/.test(t)||/\\+\\d+/.test(t)))return t;n=n.parentElement;}"
     "return (e.innerText||e.textContent||'').trim();}"
     "function match(t,arr){for(var k=0;k<arr.length;k++){if(t.indexOf(arr[k])>=0)return true;}return false;}"
@@ -415,6 +416,40 @@ static void ucDumpNativeTree(void) {
     }
 }
 
+// v3.2：看到「该网站请求打开其它APP」弹窗时主动点「拒绝」，从源头禁止跳到外部 App。
+static BOOL ucTapButtonText(UIView *v, NSString *target) {
+    if (!v || v.hidden || v.alpha < 0.01) return NO;
+    if ([v isKindOfClass:[UIButton class]]) {
+        NSString *t = [((UIButton *)v) titleForState:UIControlStateNormal];
+        if (!t.length) t = ((UIButton *)v).accessibilityLabel;
+        if ([t isEqualToString:target]) {
+            [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
+            UCLog([NSString stringWithFormat:@"NATIVE DECLINE OPEN APP (%@)", target]);
+            return YES;
+        }
+    }
+    for (UIView *sub in v.subviews) if (ucTapButtonText(sub, target)) return YES;
+    return NO;
+}
+static BOOL ucDeclineOpenApp(void) {
+    NSMutableArray *labels = [NSMutableArray array];
+    NSInteger cnt = 0;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden) continue;
+        ucCollectLabels(w, labels, &cnt);
+    }
+    BOOL ask = NO;
+    for (NSString *s in labels) {
+        if ([s rangeOfString:@"该网站请求打开其它APP"].location != NSNotFound ||
+            [s rangeOfString:@"请求打开其它APP"].location != NSNotFound) { ask = YES; break; }
+    }
+    if (!ask) return NO;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (ucTapButtonText(w, @"拒绝")) return YES;
+        if (ucTapButtonText(w, @"取消")) return YES;
+    }
+    return NO;
+}
 // v3.1：外部 App 体验页（斗地主/头条/千问等）也有「跳过」，但点了会丢奖励。
 // 这些页面有「下载中 / 体验15秒得 / 去已有N人加购」特征，命中时暂停原生跳过扫描。
 static BOOL ucHoldNativeSkip(void) {
@@ -433,6 +468,7 @@ static BOOL ucHoldNativeSkip(void) {
 }
 static void ucNativeTimerTick(void) {
     if (!ucafEnabled || !ucSceneActive) return;   // 只在任务场景内点原生按钮
+    ucDeclineOpenApp();                           // v3.2：禁止跳到外部 App
     if (ucHoldNativeSkip()) return;               // v3.1：外部体验页不点跳过
     static NSInteger dumpCounter = 0;
     NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
@@ -764,7 +800,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.1 (in-app tasks only + hold-skip + x600) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.2 (no-jump + in-app tasks + x600) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
