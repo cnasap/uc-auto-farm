@@ -35,6 +35,7 @@ jobs:
             -framework UIKit \
             -framework WebKit \
             -framework AVFoundation \
+            -framework CoreMedia \
             -o UCAutoFarm.dylib \
             UCAutoFarm.m
           file UCAutoFarm.dylib
