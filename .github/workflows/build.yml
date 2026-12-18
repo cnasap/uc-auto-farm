@@ -12,6 +12,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Pick source (v2 preferred)
+        run: |
+          if [ -f UCAutoFarm_v2.m ]; then
+            cp UCAutoFarm_v2.m UCAutoFarm.m
+            echo "Using UCAutoFarm_v2.m"
+          else
+            echo "Using UCAutoFarm.m"
+          fi
+
       - name: Compile dylib for iOS arm64
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
@@ -25,12 +34,13 @@ jobs:
             -framework Foundation \
             -framework UIKit \
             -framework WebKit \
+            -framework AVFoundation \
             -o UCAutoFarm.dylib \
             UCAutoFarm.m
           file UCAutoFarm.dylib
           ls -lh UCAutoFarm.dylib
 
-      - name: Upload dylib artifact
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: UCAutoFarm-dylib
