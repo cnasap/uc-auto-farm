@@ -663,9 +663,13 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     fastPlayers = [NSMutableSet set];
     ucLastNat = [NSMutableDictionary dictionary];
     UCResetLog();
-    NSNumber *sv = [[NSUserDefaults standardUserDefaults] objectForKey:@"ucaf_enabled"];
-    ucafEnabled = sv ? [sv boolValue] : YES;
-    UCLog([NSString stringWithFormat:@"=== UCAutoFarm v2.5 (rotation-fix + force-finish) loaded | enabled=%d ===", ucafEnabled]);
+    // v2.6：冷启动强制自动运行，悬浮钮只控制“本次进程”的停止/开始。
+    // 旧版本把关闭状态写进 NSUserDefaults，导致重装后仍显示 enabled=0、完全不做事。
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud removeObjectForKey:@"ucaf_enabled"];
+    [ud synchronize];
+    ucafEnabled = YES;
+    UCLog(@"=== UCAutoFarm v2.6 (autostart + rotation-fix + force-finish) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
