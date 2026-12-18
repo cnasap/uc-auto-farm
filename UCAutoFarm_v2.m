@@ -42,8 +42,14 @@ static void UCResetLog(void) { fclose(fopen([UCLogPath() UTF8String], "w")); }
 
 #pragma mark - 配置（可在下方常量调整）
 
-// 秒过倍率：AVPlayer 播放速率强制放大。20 足够"秒过"又不至于瞬间结束导致 H5 不认。
-static float const kUCFastRate = 20.0f;
+// v2.8：按 goodbyeads 二进制反汇编实测还原——它的 setRate: hook 是
+// `fmul s0, s0, #600.0`（0x44160000），把原始 rate 乘 600，不是我们之前猜的固定 20。
+// 这才是"装上它能过大部分广告、不装过不了"的根因：20 倍对 15~30s 广告仍太慢。
+static float const kUCFastMultiplier = 600.0f;
+// 兼容旧引用（日志/ getter 用）：实际速率由 multiplier 决定
+static float const kUCFastRate = 600.0f;
+// v2.8：goodbyeads 没有伪造完成通知；seek+补通知反而可能让 SDK 不认，默认关。
+static BOOL const kUCForceFinish = NO;
 // 【排查结论 2026-12-18】goodbyeads 的 NSURL 广告域名拦截会把广告请求也拦掉
 // → 广告 SDK 拿不到广告 → 页面显示「无广告填充」→ 做不了任务。
 // 所以 v2 默认关掉域名拦截（只保留 AVPlayer 秒过：不拦请求、只加速播放）。
@@ -154,19 +160,26 @@ static void installAVPlayerHook(void) {
     if (ms && !origSetRate) {
         origSetRate = method_getImplementation(ms);
         method_setImplementation(ms, imp_implementationWithBlock(^(AVPlayer *self, float rate) {
-            // 对 rate>0 的 player 加速；总闸开 + 任务场景激活才加速（不影响 UC 普通视频）
-            if (rate > 0.0f && ucafEnabled && ucSceneActive) {
+            // v2.8：完全对齐 goodbyeads——不再要求 ucSceneActive（我们日志证明场景门控从没激活，
+            // 导致 AVPlayer hook 从未生效）。只受总闸 ucafEnabled 控制。
+            // goodbyeads 是 rate * 600，不是固定 20：1x→600x，15~30s 广告毫秒级真实推进。
+            if (rate > 0.0f && ucafEnabled) {
+                float fast = rate * kUCFastMultiplier;
+                if (fast > kUCFastRate) fast = kUCFastRate;  // 上限保护
                 if (!UCIsFastPlayer(self)) {
                     UCMarkFastPlayer(self);
-                    UCLog([NSString stringWithFormat:@"AVPlayer fast-forward: %.2f -> %.2f", rate, kUCFastRate]);
-                    // v2.5：1.2 秒后 seek 到结尾 + 补发完成通知（弱引用 self，避免 retain 循环）
-                    __weak AVPlayer *wself = self;
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
-                                   dispatch_get_main_queue(), ^{
-                        ucForceFinishPlayer(wself);
-                    });
+                    UCLog([NSString stringWithFormat:@"AVPlayer goodbyeads-mode: %.2f -> %.2f (x%.0f)", rate, fast, kUCFastMultiplier]);
+                    // v2.8：默认不 seek、不补发完成通知，保持与 goodbyeads 一致。
+                    // 如后续发现个别广告需要，可把 kUCForceFinish 改 YES 恢复。
+                    if (kUCForceFinish) {
+                        __weak AVPlayer *wself = self;
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                                       dispatch_get_main_queue(), ^{
+                            ucForceFinishPlayer(wself);
+                        });
+                    }
                 }
-                rate = kUCFastRate;
+                rate = fast;
             }
             ((void (*)(id, SEL, float))origSetRate)(self, @selector(setRate:), rate);
         }));
@@ -177,7 +190,8 @@ static void installAVPlayerHook(void) {
     if (mr && !origRate) {
         origRate = method_getImplementation(mr);
         method_setImplementation(mr, imp_implementationWithBlock(^float(AVPlayer *self) {
-            if (ucafEnabled && ucSceneActive && UCIsFastPlayer(self)) return kUCFastRate;
+            // v2.8：去掉 ucSceneActive 门控，与 setRate 一致（goodbyeads 全局生效）
+            if (ucafEnabled && UCIsFastPlayer(self)) return kUCFastRate;
             return ((float (*)(id, SEL))origRate)(self, @selector(rate));
         }));
         UCLog(@"swizzled AVPlayer rate");
@@ -690,7 +704,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v2.7 (label-fix + url-diag + autostart) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v2.8 (goodbyeads-x600 + label-fix + url-diag) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
