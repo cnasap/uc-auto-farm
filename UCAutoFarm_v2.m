@@ -46,6 +46,8 @@ static void UCResetLog(void) { fclose(fopen([UCLogPath() UTF8String], "w")); }
 static float const kUCFastRate = 20.0f;
 // 是否启用 NSURL 广告域名拦截（默认开；若发现领不到奖可关掉，只留 AVPlayer 秒过）
 static BOOL const kUCBlockAdDomain = YES;
+// 总闸（悬浮开关控制）：关 → 秒过/拦截/JS点击/原生点击全部停；值持久化在 NSUserDefaults
+static BOOL ucafEnabled = YES;
 // 广告域名黑名单（子串匹配）。只拦这些，绝不碰 farm.uc.cn / broccoli.uc.cn 业务域。
 static NSArray<NSString *> *UCAdDomains(void) {
     return @[@"coral-task.uc.cn", @"ad.uc.cn", @"ads.uc.cn", @"union.uc.cn",
@@ -80,8 +82,8 @@ static void installAVPlayerHook(void) {
     if (ms && !origSetRate) {
         origSetRate = method_getImplementation(ms);
         method_setImplementation(ms, imp_implementationWithBlock(^(AVPlayer *self, float rate) {
-            // 对 rate>0 的 player 加速（避免影响暂停/非播放状态）
-            if (rate > 0.0f) {
+            // 对 rate>0 的 player 加速（避免影响暂停/非播放状态）；总闸关了不加速
+            if (rate > 0.0f && ucafEnabled) {
                 if (!UCIsFastPlayer(self)) {
                     UCMarkFastPlayer(self);
                     UCLog([NSString stringWithFormat:@"AVPlayer fast-forward: %.2f -> %.2f", rate, kUCFastRate]);
@@ -97,7 +99,7 @@ static void installAVPlayerHook(void) {
     if (mr && !origRate) {
         origRate = method_getImplementation(mr);
         method_setImplementation(mr, imp_implementationWithBlock(^float(AVPlayer *self) {
-            if (UCIsFastPlayer(self)) return kUCFastRate;
+            if (ucafEnabled && UCIsFastPlayer(self)) return kUCFastRate;
             return ((float (*)(id, SEL))origRate)(self, @selector(rate));
         }));
         UCLog(@"swizzled AVPlayer rate");
@@ -113,6 +115,7 @@ static void installNSURLHook(void) {
     if (m && !origURLWithString) {
         origURLWithString = method_getImplementation(m);
         method_setImplementation(m, imp_implementationWithBlock(^id(id self, NSString *s) {
+            if (!ucafEnabled) return ((id (*)(id, SEL, id))origURLWithString)(self, @selector(URLWithString:), s);
             if ([s isKindOfClass:[NSString class]]) {
                 for (NSString *biz in UCBizDomains()) {
                     if ([s rangeOfString:biz].location != NSNotFound) {
@@ -138,6 +141,7 @@ static void installNSURLHook(void) {
 static NSString *UCInjectJS(void) {
     return @"(function(){"
     "if(window.__ucafInstalled){return;}window.__ucafInstalled=true;"
+    "if(typeof window.__ucafEnabled==='undefined')window.__ucafEnabled=1;"
     "window.__ucafLog=[];window.__ucafPhase='idle';window.__ucafRound=0;"
     "function P(s){window.__ucafLog.push(s);if(window.__ucafLog.length>400)window.__ucafLog.shift();}"
     "function isFarm(){var h=location.href||'';return h.indexOf('farm.uc.cn')>=0||h.indexOf('broccoli.uc.cn')>=0;}"
@@ -156,7 +160,7 @@ static NSString *UCInjectJS(void) {
     "function excluded(t){return match(t,EX);}"
     "function doClick(e,t,phase){try{P('CLICK['+phase+'] '+t);e.click();}catch(ex){P('clickErr '+ex);}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
-    "window.__ucafTick=function(){try{if(!isFarm())return;var cs=cands();"
+    "window.__ucafTick=function(){try{if(!window.__ucafEnabled)return;if(!isFarm())return;var cs=cands();"
     // 优先级：领取 > 跳过/返回 > 看广告入口（避免重复点广告）
     "var claim=null,skip=null,ad=null;"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
@@ -228,6 +232,7 @@ static BOOL ucScanNative(UIView *v, NSString *txt) {
     return NO;
 }
 static void ucNativeTimerTick(void) {
+    if (!ucafEnabled) return;
     NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
     for (UIWindow *w in wins) {
         if (ucScanNative(w, "")) break;
@@ -263,6 +268,8 @@ static void startTimer(void) {
                 [wv evaluateJavaScript:@"window.__ucafInstalled?1:0" completionHandler:^(id r, NSError *e) {
                     if (![r boolValue]) { [wv evaluateJavaScript:UCInjectJS() completionHandler:nil]; UCLog(@"fallback inject JS"); }
                 }];
+                // 开关状态同步给页面 JS（每次 tick 都推，页面跳转新建 JS 上下文也能立刻纠正）
+                [wv evaluateJavaScript:(ucafEnabled ? @"window.__ucafEnabled=1;" : @"window.__ucafEnabled=0;") completionHandler:nil];
                 [wv evaluateJavaScript:@"window.__ucafLog&&window.__ucafLog.length?window.__ucafLog.join('\\n'):''" completionHandler:^(id result, NSError *err) {
                     if ([result isKindOfClass:[NSString class]] && [result length]>0) UCLog([NSString stringWithFormat:@"JS>> %@", result]);
                 }];
@@ -278,6 +285,89 @@ static void startTimer(void) {
     });
 }
 
+#pragma mark - 模块5：悬浮开关（可拖动小圆钮，点一下切换 自动/手动）
+
+static UIWindow *ucFloatWin = nil;
+static UIButton *ucFloatBtn = nil;
+static id ucFloatCtl = nil;
+
+static void ucToggleEnabled(void);
+
+@interface UCFloatCtl : NSObject
+@end
+@implementation UCFloatCtl
+- (void)onTap { ucToggleEnabled(); }
+- (void)onPan:(UIPanGestureRecognizer *)g {
+    UIView *host = g.view.window;
+    if (!host) return;
+    CGPoint t = [g translationInView:nil];
+    host.center = CGPointMake(host.center.x + t.x, host.center.y + t.y);
+    [g setTranslation:CGPointZero inView:nil];
+}
+@end
+
+static void ucRefreshFloatBtn(void) {
+    void (^blk)(void) = ^{
+        if (!ucFloatBtn) return;
+        UIColor *c = ucafEnabled ? [UIColor colorWithRed:0.09 green:0.66 blue:0.31 alpha:0.92]
+                                 : [UIColor colorWithRed:0.45 green:0.45 blue:0.50 alpha:0.92];
+        [ucFloatBtn setBackgroundColor:c];
+        [ucFloatBtn setTitle:(ucafEnabled ? @"开" : @"关") forState:UIControlStateNormal];
+        [ucFloatBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    };
+    if ([NSThread isMainThread]) blk(); else dispatch_async(dispatch_get_main_queue(), blk);
+}
+
+static void ucToggleEnabled(void) {
+    ucafEnabled = !ucafEnabled;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setBool:ucafEnabled forKey:@"ucaf_enabled"];
+    [ud synchronize];
+    UCLog([NSString stringWithFormat:@"TOGGLE -> %@", ucafEnabled ? @"ON" : @"OFF"]);
+    ucRefreshFloatBtn();
+    for (WKWebView *wv in [allWebViews allObjects]) {
+        [wv evaluateJavaScript:(ucafEnabled ? @"window.__ucafEnabled=1;" : @"window.__ucafEnabled=0;") completionHandler:nil];
+    }
+}
+
+static void ucEnsureFloatWindow(void) {
+    if (ucFloatWin) return;
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *scene = nil;
+        for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+            if (![s isKindOfClass:[UIWindowScene class]]) continue;
+            if (s.activationState == UISceneActivationStateForegroundActive) { scene = (UIWindowScene *)s; break; }
+            if (!scene) scene = (UIWindowScene *)s;
+        }
+        if (!scene) return;
+        CGFloat sz = 56;
+        CGRect sb = scene.screen.bounds;
+        UIWindow *w = [[UIWindow alloc] initWithWindowScene:scene];
+        w.frame = CGRectMake(sb.size.width - sz - 4, sb.size.height * 0.30, sz, sz);
+        w.windowLevel = UIWindowLevelAlert + 1;
+        w.backgroundColor = [UIColor clearColor];
+        UIViewController *vc = [UIViewController new];
+        vc.view.backgroundColor = [UIColor clearColor];
+        w.rootViewController = vc;
+
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+        btn.frame = CGRectMake(0, 0, sz, sz);
+        btn.layer.cornerRadius = sz / 2.0;
+        btn.layer.masksToBounds = YES;
+        btn.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+        if (!ucFloatCtl) ucFloatCtl = [UCFloatCtl new];
+        [btn addTarget:ucFloatCtl action:@selector(onTap) forControlEvents:UIControlEventTouchUpInside];
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:ucFloatCtl action:@selector(onPan:)];
+        [btn addGestureRecognizer:pan];
+        [vc.view addSubview:btn];
+        w.hidden = NO;
+
+        ucFloatWin = w; ucFloatBtn = btn;
+        ucRefreshFloatBtn();
+        UCLog(@"floating toggle created");
+    }
+}
+
 #pragma mark - 构造函数
 
 __attribute__((constructor)) static void UCAutoFarmInit(void) {
@@ -285,7 +375,9 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     fastPlayers = [NSMutableSet set];
     ucLastNat = [NSMutableDictionary dictionary];
     UCResetLog();
-    UCLog(@"=== UCAutoFarm v2 (秒过广告+自动集肥料) loaded ===");
+    NSNumber *sv = [[NSUserDefaults standardUserDefaults] objectForKey:@"ucaf_enabled"];
+    ucafEnabled = sv ? [sv boolValue] : YES;
+    UCLog([NSString stringWithFormat:@"=== UCAutoFarm v2 loaded | enabled=%d ===", ucafEnabled]);
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
@@ -319,5 +411,12 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     dispatch_source_set_timer(nt, dispatch_time(DISPATCH_TIME_NOW, 1*NSEC_PER_SEC), 1*NSEC_PER_SEC, 0);
     dispatch_source_set_event_handler(nt, ^{ ucNativeTimerTick(); });
     dispatch_resume(nt);
+
+    // 模块5：悬浮开关（等 UIWindowScene 就绪后创建，每秒重试直到成功）
+    dispatch_source_t ft = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(ft, dispatch_time(DISPATCH_TIME_NOW, 1*NSEC_PER_SEC), 1*NSEC_PER_SEC, 0);
+    dispatch_source_set_event_handler(ft, ^{ ucEnsureFloatWindow(); });
+    dispatch_resume(ft);
+
     UCLog(@"=== hooks installed, open UC farm page now ===");
 }
