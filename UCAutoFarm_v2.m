@@ -305,7 +305,7 @@ static void ucToggleEnabled(void);
     if (!host) return;
     CGPoint t = [g translationInView:nil];
     host.center = CGPointMake(host.center.x + t.x, host.center.y + t.y);
-    [g setTranslation:CGPointZero inView:nil];
+    [g setTranslation:CGPointMake(0, 0) inView:nil];
 }
 @end
 
