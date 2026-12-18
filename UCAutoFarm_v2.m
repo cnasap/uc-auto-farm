@@ -44,8 +44,11 @@ static void UCResetLog(void) { fclose(fopen([UCLogPath() UTF8String], "w")); }
 
 // 秒过倍率：AVPlayer 播放速率强制放大。20 足够"秒过"又不至于瞬间结束导致 H5 不认。
 static float const kUCFastRate = 20.0f;
-// 是否启用 NSURL 广告域名拦截（默认开；若发现领不到奖可关掉，只留 AVPlayer 秒过）
-static BOOL const kUCBlockAdDomain = YES;
+// 【排查结论 2026-12-18】goodbyeads 的 NSURL 广告域名拦截会把广告请求也拦掉
+// → 广告 SDK 拿不到广告 → 页面显示「无广告填充」→ 做不了任务。
+// 所以 v2 默认关掉域名拦截（只保留 AVPlayer 秒过：不拦请求、只加速播放）。
+// 改成 YES 可恢复拦截，但大概率又会「无广告填充」，不推荐。
+static BOOL const kUCBlockAdDomain = NO;
 // 总闸（悬浮开关控制）：关 → 秒过/拦截/JS点击/原生点击全部停；值持久化在 NSUserDefaults
 static BOOL ucafEnabled = YES;
 // 广告域名黑名单（子串匹配）。只拦这些，绝不碰 farm.uc.cn / broccoli.uc.cn 业务域。
@@ -235,7 +238,7 @@ static void ucNativeTimerTick(void) {
     if (!ucafEnabled) return;
     NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
     for (UIWindow *w in wins) {
-        if (ucScanNative(w, "")) break;
+        if (ucScanNative(w, @"")) break;
     }
 }
 
