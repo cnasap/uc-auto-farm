@@ -262,7 +262,8 @@ static NSString *UCInjectJS(void) {
     // v3.0：从「去完成」按钮往上找任务行标题，作为去重的 task key。
     // DOM 里每个任务有 2 个重复「去完成」+ 1 个长父节点；用 rowKey 才能一个任务只算一次。
     "function rowKey(e){var n=e;for(var i=0;i<7&&n;i++){var t=(n.innerText||n.textContent||'').replace(/\\s+/g,' ').trim();"
-    "if(/已领|已核销|待核销|已完成|邀人助力|10\\/10|短剧|片库|下载|安装|去UC|补贴|去参与/.test(t))return '';"
+    // v3.1：只保留 UC 站内可完成的任务；外部 App/下载/体验类点了也完不成，直接跳过。
+    "if(/已领|已核销|待核销|已完成|邀人助力|10\\/10|短剧|小说|下载|安装|斗地主|头条|支付宝|美团|桌面组件|千问|去已有|人加购|体验15秒得|补贴|去参与/.test(t))return '';"
     "if(t.length>8&&t.length<120&&(/\\d+\\/\\d+/.test(t)||/\\+\\d+/.test(t)))return t;n=n.parentElement;}"
     "return (e.innerText||e.textContent||'').trim();}"
     "function match(t,arr){for(var k=0;k<arr.length;k++){if(t.indexOf(arr[k])>=0)return true;}return false;}"
@@ -414,8 +415,25 @@ static void ucDumpNativeTree(void) {
     }
 }
 
+// v3.1：外部 App 体验页（斗地主/头条/千问等）也有「跳过」，但点了会丢奖励。
+// 这些页面有「下载中 / 体验15秒得 / 去已有N人加购」特征，命中时暂停原生跳过扫描。
+static BOOL ucHoldNativeSkip(void) {
+    NSMutableArray *labels = [NSMutableArray array];
+    NSInteger cnt = 0;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden) continue;
+        ucCollectLabels(w, labels, &cnt);
+    }
+    for (NSString *s in labels) {
+        if ([s rangeOfString:@"下载中"].location != NSNotFound ||
+            [s rangeOfString:@"体验15秒得"].location != NSNotFound ||
+            [s rangeOfString:@"人加购"].location != NSNotFound) return YES;
+    }
+    return NO;
+}
 static void ucNativeTimerTick(void) {
     if (!ucafEnabled || !ucSceneActive) return;   // 只在任务场景内点原生按钮
+    if (ucHoldNativeSkip()) return;               // v3.1：外部体验页不点跳过
     static NSInteger dumpCounter = 0;
     NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
     for (UIWindow *w in wins) {
@@ -746,7 +764,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.0 (task-cycle + round-complete + x600) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.1 (in-app tasks only + hold-skip + x600) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
