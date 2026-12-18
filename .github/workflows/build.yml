@@ -21,6 +21,7 @@ jobs:
             -isysroot "$SDK" \
             -fobjc-arc \
             -fobjc-runtime=ios-12.0 \
+            -fno-objc-msgsend-selector-stubs \
             -framework Foundation \
             -framework UIKit \
             -framework WebKit \
