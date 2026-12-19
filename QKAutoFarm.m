@@ -385,7 +385,7 @@ static NSString *QKInjectJS(void) {
     @"arr=arr.filter(function(t){if(HD[String(t.id)]||dl[String(t.id)]){return false;}var nm=String(t.name||'');if(/砸蛋|金蛋/.test(nm)){return false;}if(t.state!==0&&t.state!==1){return false;}return true;});arr.sort(function(x,y){var sx=x.state===1?0:1,sy=y.state===1?0:1;if(sx!==sy){return sx-sy;}var px=/金币|现金|提现|签到/.test(String(x.name||''))?0:1,py=/金币|现金|提现|签到/.test(String(y.name||''))?0:1;return px-py;});C.tasks=arr;C.ti=0;P('COIN queue n='+arr.length+' :: '+arr.slice(0,20).map(function(t){return t.id+':'+String(t.name||'').slice(0,12)+':s'+t.state+':'+(t.target||0)+':'+(t.taskType||'');}).join(' | '));},function(e){C.busy=0;C.step=1;P('COIN fetchTaskModule ERR '+String((e&&e.message)||e||JSON.stringify(e)).slice(0,200));});\n"
     @"return;}\n"
     @"if(C.step!==1){return;}\n"
-    @"if(C.ti>=C.tasks.length){C.done=1;P('COIN DONE gain='+(C.gain||0)+' budget='+(C.budget||0));return;}\n"
+    @"if(C.ti>=C.tasks.length){C.done=1;C.msg='DONE 本轮结束';P('COIN DONE gain='+(C.gain||0)+' budget='+(C.budget||0));return;}\n"
     @"var t=C.tasks[C.ti];\n"
     @"if(C.dead&&C.dead[t.id]){C.ti++;return;}\n"
     @"if(t.state===2||t.state===3){C.ti++;return;}\n"
@@ -400,7 +400,7 @@ static NSString *QKInjectJS(void) {
     @"var st=res&&res.state!==undefined?res.state:(res&&res.task?res.task.state:'?');\n"
     @"var tk=res&&res.task||{};var pr=tk.prizes||(res&&res.prizes)||[];\n"
     @"if(pr&&pr.length){try{for(var z=0;z<pr.length;z++){if(pr[z]&&pr[z].win){C.gain=(C.gain||0)+(pr[z].amount||0);}}}catch(e){}}\n"
-    @"P('COIN TRIG '+payload.phase+' ok id='+t.id+' '+String(t.name||'').slice(0,12)+' -> state='+st+(tk.dayTimes?' day='+tk.dayTimes.progress+'/'+tk.dayTimes.target:'')+' prizes='+JSON.stringify(pr||[]).slice(0,120)+' raw='+JSON.stringify(res||{}).slice(0,220));\n"
+    @"C.msg=payload.phase+' ok '+String(t.name||'').slice(0,12)+' state='+st;P('COIN TRIG '+payload.phase+' ok id='+t.id+' '+String(t.name||'').slice(0,12)+' -> state='+st+(tk.dayTimes?' day='+tk.dayTimes.progress+'/'+tk.dayTimes.target:'')+' prizes='+JSON.stringify(pr||[]).slice(0,120)+' raw='+JSON.stringify(res||{}).slice(0,220));\n"
     @"if(C.awardMode){C.awardMode=0;var rc=C.rep[t.id]||0;if(String(t.id)==='1786329'&&tk.dayTimes&&tk.dayTimes.target&&tk.dayTimes.progress<tk.dayTimes.target&&rc<24){C.rep[t.id]=rc+1;t.state=0;if(C.awarded){C.awarded[t.id]=0;}P('COIN requeue id='+t.id+' '+tk.dayTimes.progress+'/'+tk.dayTimes.target+' rc='+(rc+1));}else{C.ti++;}}\n"
     @"else if(tk.state===1){t.state=1;}\n"
     @"else if(tk.dayTimes&&tk.dayTimes.progress>0&&tk.dayTimes.progress<tk.dayTimes.target){P('COIN repeat id='+t.id+' '+tk.dayTimes.progress+'/'+tk.dayTimes.target);}\n"
@@ -536,8 +536,27 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafSetEnabled=function(v){v=v?1:0;if(window.__qkafEnabled===v){return;}window.__qkafEnabled=v;P('EN='+v);};\n"
     @"window.__qkafReset=function(){P('RESET');A.phase='boot';A.tick=0;A.busy=0;A.tCur=0;A.cCur=0;A.todo=[];A.claim=[];A.allTasks=[];A.uiTasks=[];A.uiMsg='';A.waterOk=0;A.compOk=0;A.compFail=0;A.claimOk=0;A.claimFail=0;A.waterFail=0;lsDel('qkaf_done_day');lsDel('qkaf_visited');};\n"
     @"window.__qkafUI=function(){try{\n"
+    @"if(isCoin()){\n"
+    @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'【关】':'【开】');\n"
+    @"var cs='夸克金币 v4.1 '+en+'\\n';\n"
+    @"cs+='状态: '+(C.done?'本轮已完成':(C.step>=1?'运行中':'初始化中'))+'  进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
+    @"cs+='本轮已领: +'+(C.gain||0)+' 金币   trigger次数: '+(C.budget||0)+'\\n';\n"
+    @"if(C.boot){cs+='本轮开始: '+new Date(C.start).toTimeString().slice(0,8)+'\\n';}\n"
+    @"var cur=C.tasks&&C.tasks[C.ti];\n"
+    @"cs+='当前任务: '+(cur?(String(cur.name||'').slice(0,16)+' #'+cur.id+' 第'+(C.ti+1)+'项'):'—')+'\\n';\n"
+    @"if(C.msg){cs+='最近: '+String(C.msg).slice(0,70)+'\\n';}\n"
+    @"cs+='—— 金币任务队列 ——\\n';\n"
+    @"var ct=C.tasks||[];\n"
+    @"for(var i2=0;i2<ct.length&&i2<30;i2++){var t2=ct[i2];var st2=t2.state===0?'未完成':(t2.state===1?'待领奖':(t2.state===2?'已领取':(t2.state===3?'已完成':'S'+t2.state)));\n"
+    @"var mk2=i2<(C.ti||0)?'✓':(i2===(C.ti||0)?'>':'·');\n"
+    @"var dt2=t2.dayTimes?(' '+t2.dayTimes.progress+'/'+t2.dayTimes.target):'';\n"
+    @"cs+=mk2+(i2+1)+'.['+st2+'] '+String(t2.name||'').slice(0,16)+' #'+t2.id+dt2+'\\n';}\n"
+    @"if(!ct.length){cs+='(尚未获取金币任务列表)\\n';}\n"
+    @"var lg=window.__qkafLog||[];if(lg.length){cs+='—— 最近日志 ——\\n';for(var i3=Math.max(0,lg.length-4);i3<lg.length;i3++){cs+=String(lg[i3]).slice(0,60)+'\\n';}}\n"
+    @"return cs;\n"
+    @"}\n"
     @"if(!isFarm()){return '';}\n"
-    @"var s='夸克农场 v4.0 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
+    @"var s='夸克农场 v4.1 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
     @"s+='阶段: '+A.phase+'\\n';\n"
     @"s+='剩余施肥: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
     @"s+='浇水: '+A.waterOk+'  完成: '+A.compOk+'/'+A.compFail+'  领奖: '+A.claimOk+'/'+A.claimFail+'\\n';\n"
@@ -567,7 +586,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('QKAutoFarm v4.0 JS installed');\n"
+    @"P('QKAutoFarm v4.1 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -635,7 +654,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v4.0 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v4.1 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
