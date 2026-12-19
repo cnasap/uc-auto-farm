@@ -8,6 +8,21 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v4.8（2026-12-19）：【修两个底层真 bug + 按用户线索改走「我的」tab】
+ *   用户线索：「农场和金币任务页面在我的页面里面」→ 入口根本不在首页快捷入口里。
+ *   v4.7 日志：`DOM>> HOME=1 ... CAND=0`（首页 webview 无任何 cands 元素），
+ *   `JS>> HOME entry not found cand=0`，且每 12s 刷
+ *   `NATIVE OPEN FARM ENTRY '(null)' class=UIWindow ok=0`。
+ *   ① 严重回归：v4.7 把 ucTapTextInView 放宽成包含匹配后，t=nil → trim=nil，
+ *      给 nil 发 rangeOfString: 返回 {0,0}，0!=NSNotFound 恒真 → 每个无文字视图(含 UIWindow)
+ *      都判命中、立刻 return YES 阻断子视图遍历 → 原生入口永远扫不到。改两遍扫描(精确优先+包含兜底)+trim.length 判空。
+ *   ② 真触摸通道从未生效：日志 `UIEvent setValue:forUndefinedKey: _type` 证明 iOS14 UIEvent 无 _type ivar，
+ *      旧代码整体 @try 第一句就抛，_touches/_window 全没执行。改 ucKVCSet 逐项容错；
+ *      UIEventTypeTouches=0 即默认 type，跳过无影响。ucSyntheticTapOn / ucSyntheticTapAtWindowPoint 同修。
+ *   ③ 入口链：ucAutoOpenTaskPage 先扫任务入口词(芭芭农场/金币任务/领金币/…)，
+ *      没有则精确点「我的」tab，再没有才坐标兜底点底部最右 tab；仍绝不 loadRequest 写死 URL。
+ *   ④ 新增 ucDumpNativeTexts（10s 节流+内容去重）打 `NATIVE TEXTS [...]`，按真实控件树文案定位，不再猜。
+ *   ⑤ H5 层 isEntryPage() 覆盖「我的」页、匹配词加金币/元宝/任务；首页 dump 节流到每 10 tick。
  * v4.7（2026-12-19）：【恢复自动跳任务页，且沿用 v4.6 的正确进入方式】
  *   v4.6 删掉坏 URL 导航后，日志显示插件一直停在首页 homepage.ucweb.iphone：
  *   `AUTO OPEN: waiting for 芭芭农场 homepage entry` 反复出现，但原生控件树一次都没命中
@@ -111,6 +126,7 @@ static NSTimeInterval ucLastSceneSeen = 0;   // 最后一次看到任务页的�
 static NSHashTable *allWebViews = nil;       // 前置声明（实体定义在模块3，构造函数时已初始化）
 static void ucRotationTick(void);            // 前置声明（实体在模块6，pump 中调用）
 static BOOL ucTapTextInView(UIView *v, NSString *target, NSString *tag);  // 实体在模块6
+static void ucDumpNativeTexts(void);                                      // v4.8 控件树诊断
 // v3.5：只认屏幕上真正可见的 webview。UC 会预加载大量 about:blank / CSJ 广告 webview，
 // v3.4 的自动跳转就打在其中一个不可见 webview 上：日志出现 SCENE -> ACTIVE、
 // DOM 也 dump 出来了，但屏幕始终停在首页 —— 用户看到「打开 APP 无反应」。
@@ -349,11 +365,14 @@ static NSString *UCInjectJS(void) {
     // 原生控件树扫不到（v4.6 日志一直 AUTO OPEN: waiting，cand=15 却没有任何 NATIVE OPEN FARM ENTRY）。
     // 由 JS 找到首页入口并点击，UC 自己按正常页面栈跳转（带当次鉴权参数）→ 不弹「同意并登录」。
     "function isHome(){var h=location.href||'';return h.indexOf('homepage.ucweb.iphone')>=0||/ucweb\\.iphone/.test(h);}"
+    // v4.8：入口在「我的」页里（用户实证），若该页是 H5 也要能点；排除任务页本身避免乱点。
+    "function isEntryPage(){if(isFarm())return false;if(isHome())return true;"
+    "var h=location.href||'';return /[?&\\/](my|mine|user|personal|me|ucenter)[?&\\/=]|uc\\.cn\\/(my|mine|user)/.test(h);}"
     "function homeEntry(){var els=document.querySelectorAll('a,div,span,li,button,p,img');var best=null,ba=1e9;"
     "for(var i=0;i<els.length;i++){var e=els[i];"
     "var t=(e.innerText||e.textContent||e.getAttribute('alt')||e.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim();"
     "if(!t||t.length>16)continue;"
-    "if(!/芭芭农场|农场|集肥料|领肥料|赚肥料|UC农场|领元宝|集元宝|芭芭/.test(t))continue;"
+    "if(!/芭芭农场|农场|集肥料|领肥料|赚肥料|UC农场|领元宝|集元宝|芭芭|金币任务|金币|元宝|赚金币|领金币|做任务/.test(t))continue;"
     "var r=e.getBoundingClientRect();if(r.width<24||r.height<24)continue;"
     "var st=window.getComputedStyle?window.getComputedStyle(e):null;"
     "if(st&&(st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity||'1')<0.05))continue;"
@@ -442,9 +461,9 @@ static NSString *UCInjectJS(void) {
     // v4.7：首页自动进任务页——点 H5 里的「芭芭农场」快捷入口，让 UC 走自己的页面栈/URL 签名。
     // 不再用写死种子 URL loadRequest（那是 v4.6 修掉的弹窗根因），也不依赖原生控件树找文字。
     // 12 秒冷却，避免连点；找不到时每 10 tick 打一次诊断（配合 DOM>> HOME 候选文本定位）。
-    "if(isHome()&&Date.now()-(window.__ucafHomeLast||0)>12000){var he=homeEntry();"
-    "if(he){window.__ucafHomeLast=Date.now();doClick(he.e,he.t,'home');P('HOME ENTRY CLICK '+he.t);return;}"
-    "else if(window.__ucafTickN%10===0)P('HOME entry not found cand='+cands().length);}"
+    "if(isEntryPage()&&Date.now()-(window.__ucafHomeLast||0)>12000){var he=homeEntry();"
+    "if(he){window.__ucafHomeLast=Date.now();doClick(he.e,he.t,'home');P('ENTRY CLICK '+he.t);return;}"
+    "else if(window.__ucafTickN%10===0)P('entry not found cand='+cands().length+' url='+location.href.slice(0,80));}"
     // v4.5 核心修复：watching 超时改为「原生 NSTimer 驱动的 tick 内判定」。
     // v4.4 把它挂在 JS setInterval 上，但 UC 冻结了任务页 WKWebView 的 JS timer（v3.9 同源问题）：
     // 日志里 PHASE=watching 卡了 52 秒，一次 watch-timeout reset 都没有 → 状态机永久停摆。
@@ -514,7 +533,10 @@ static NSString *UCInjectJS(void) {
     "setInterval(window.__ucafTick,2000);"
     // dump：把当前页所有按钮文本导出（供用户回传精确 selector；只在农场页）
     // v4.7：首页也 dump 候选文本（H[i]=），万一入口文案猜不中，下轮日志可精确定位。
-    "window.__ucafDump=function(){if(!isFarm()&&!isHome())return '';var a=['HOME='+(isHome()?1:0),'URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cands().length];"
+    "window.__ucafDump=function(){if(!isFarm()&&!isHome())return '';"
+    // v4.8：首页 dump 每 10 tick 才出一次（v4.7 因 TICKN 每 tick 变化，去重失效、每 2 秒刷一屏）
+    "if(isHome()&&(window.__ucafTickN||0)%10!==0)return '';"
+    "var a=['HOME='+(isHome()?1:0),'URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cands().length];"
     "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push((isHome()?'H['+i+']':'EL['+i+']')+'='+cs[i].t);return a.join('\\n');};"
     // v3.7 PROBE：hook XHR/fetch，抓 triggerTask 请求的调用栈 + sign，用于定位页面自己的完成函数（B 路线）
     "try{var _open=XMLHttpRequest.prototype.open,_send=XMLHttpRequest.prototype.send;"
@@ -574,6 +596,14 @@ static void ucNotifyNativeSkip(NSString *txt) {
     }
     UCLog(@"NATIVE SKIP notified to JS");
 }
+// v4.8：逐项 KVC，避免单个不合规 key 抛异常就中断整个合成触摸。
+// 日志实证：`[<UIEvent ...> setValue:forUndefinedKey:]: not key value coding-compliant for _type`
+// ——iOS14 的 UIEvent 没有 _type ivar，旧代码整体 @try 里第一句就抛，后面的 _touches/_window
+// 全部没执行，ucSyntheticTapOn / ucSyntheticTapAtWindowPoint 从未真正投递过任何触摸。
+// UIEventTypeTouches == 0，UIEvent 默认 type 就是 0，故该 key 失败也不影响。
+static void ucKVCSet(id obj, id val, NSString *key) {
+    @try { [obj setValue:val forKey:key]; } @catch (NSException *e) {}
+}
 // v3.6：合成真实触摸事件——唯一能点动非 UIControl 元素的方式。
 // 日志实证：「残忍离开」是纯 UILabel(a11y=0)、首页「芭芭农场」是 UCHomeFameSiteElement(ok=0)，
 // sendActionsForControlEvents 只对 UIControl 有效、accessibilityActivate 对它们返回 NO。
@@ -589,23 +619,23 @@ static BOOL ucSyntheticTapOn(UIView *v) {
         UIView *hit = [win hitTest:wp withEvent:nil] ?: v;
         NSNumber *ts = @([[NSDate date] timeIntervalSinceReferenceDate]);
         UITouch *t = [UITouch new];
-        [t setValue:win forKey:@"_window"];
-        [t setValue:hit forKey:@"_view"];
-        [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_locationInWindow"];
-        [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_previousLocationInWindow"];
-        // v3.8：iOS14 的 UITouch 没有 _locationInView 这个 KVC key，setValue 会抛 NSUnknownKeyException
-        // 导致整个合成触摸失败。该 key 非必需（系统从 _locationInWindow + _view 推导），直接移除。
-        [t setValue:@(1) forKey:@"_tapCount"];
-        [t setValue:@(UITouchTypeDirect) forKey:@"_type"];
-        [t setValue:@(UITouchPhaseBegan) forKey:@"_phase"];
-        [t setValue:ts forKey:@"_timestamp"];
+        ucKVCSet(t, win, @"_window");
+        ucKVCSet(t, hit, @"_view");
+        ucKVCSet(t, [NSValue valueWithCGPoint:wp], @"_locationInWindow");
+        ucKVCSet(t, [NSValue valueWithCGPoint:wp], @"_previousLocationInWindow");
+        // v3.8：iOS14 的 UITouch 没有 _locationInView 这个 KVC key，直接移除（系统从上面两个推导）。
+        ucKVCSet(t, @(1), @"_tapCount");
+        ucKVCSet(t, @(UITouchTypeDirect), @"_type");
+        ucKVCSet(t, @(UITouchPhaseBegan), @"_phase");
+        ucKVCSet(t, ts, @"_timestamp");
         NSSet *touches = [NSSet setWithObject:t];
         UIEvent *ev = [UIEvent new];
-        [ev setValue:@(UIEventTypeTouches) forKey:@"_type"];
-        [ev setValue:touches forKey:@"_touches"];
-        [ev setValue:win forKey:@"_window"];
+        // v4.8：UIEvent 的 _type 不 KVC 合规，ucKVCSet 会安静跳过（UIEventTypeTouches=0 即默认值）。
+        ucKVCSet(ev, @(UIEventTypeTouches), @"_type");
+        ucKVCSet(ev, touches, @"_touches");
+        ucKVCSet(ev, win, @"_window");
         [[UIApplication sharedApplication] sendEvent:ev];
-        [t setValue:@(UITouchPhaseEnded) forKey:@"_phase"];
+        ucKVCSet(t, @(UITouchPhaseEnded), @"_phase");
         [[UIApplication sharedApplication] sendEvent:ev];
         UCLog([NSString stringWithFormat:@"NATIVE SYNTH-TAP hit=%@ at=(%.0f,%.0f)", NSStringFromClass([hit class]), wp.x, wp.y]);
         return YES;
@@ -650,20 +680,20 @@ static void ucSyntheticTapAtWindowPoint(CGPoint wp, NSString *tag) {
         ucLastNat[ckey] = @(now);
         NSNumber *ts = @([[NSDate date] timeIntervalSinceReferenceDate]);
         UITouch *t = [UITouch new];
-        [t setValue:win forKey:@"_window"];
-        [t setValue:hit forKey:@"_view"];
-        [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_locationInWindow"];
-        [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_previousLocationInWindow"];
-        [t setValue:@(1) forKey:@"_tapCount"];
-        [t setValue:@(UITouchTypeDirect) forKey:@"_type"];
-        [t setValue:@(UITouchPhaseBegan) forKey:@"_phase"];
-        [t setValue:ts forKey:@"_timestamp"];
+        ucKVCSet(t, win, @"_window");
+        ucKVCSet(t, hit, @"_view");
+        ucKVCSet(t, [NSValue valueWithCGPoint:wp], @"_locationInWindow");
+        ucKVCSet(t, [NSValue valueWithCGPoint:wp], @"_previousLocationInWindow");
+        ucKVCSet(t, @(1), @"_tapCount");
+        ucKVCSet(t, @(UITouchTypeDirect), @"_type");
+        ucKVCSet(t, @(UITouchPhaseBegan), @"_phase");
+        ucKVCSet(t, ts, @"_timestamp");
         UIEvent *ev = [UIEvent new];
-        [ev setValue:@(UIEventTypeTouches) forKey:@"_type"];
-        [ev setValue:[NSSet setWithObject:t] forKey:@"_touches"];
-        [ev setValue:win forKey:@"_window"];
+        ucKVCSet(ev, @(UIEventTypeTouches), @"_type");   // v4.8：不合规则安静跳过，不中断
+        ucKVCSet(ev, [NSSet setWithObject:t], @"_touches");
+        ucKVCSet(ev, win, @"_window");
         [[UIApplication sharedApplication] sendEvent:ev];
-        [t setValue:@(UITouchPhaseEnded) forKey:@"_phase"];
+        ucKVCSet(t, @(UITouchPhaseEnded), @"_phase");
         [[UIApplication sharedApplication] sendEvent:ev];
         UCLog([NSString stringWithFormat:@"NATIVE REALTAP hit=%@ at=(%.0f,%.0f) tag=%@",
                NSStringFromClass([hit class]), wp.x, wp.y, tag ?: @""]);
@@ -680,7 +710,9 @@ static void ucDrainTapQueue(WKWebView *wv) {
     // v4.7：首页 H5 入口点击也要走真实 UIEvent（同 isTrusted=false 问题），故放开首页 webview。
     // 任务页仍要求 ucSceneActive，广告页/无关 webview 一律不 drain，避免误点。
     BOOL isTask = UCIsTaskURL(u);
-    BOOL isHome = [u rangeOfString:@"ucweb.iphone"].location != NSNotFound;
+    BOOL isHome = [u rangeOfString:@"ucweb.iphone"].location != NSNotFound
+               || [u rangeOfString:@"uc.cn/my"].location != NSNotFound
+               || [u rangeOfString:@"uc.cn/mine"].location != NSNotFound;
     if (!isTask && !isHome) return;
     if (isTask && !ucSceneActive) return;
     [wv evaluateJavaScript:@"(function(){var q=window.__ucafTapQ||[];window.__ucafTapQ=[];return JSON.stringify(q);})()"
@@ -835,6 +867,7 @@ static void attachWebView(id obj) {
     UCLog([NSString stringWithFormat:@"attached WKWebView class=%@", NSStringFromClass([obj class])]);
 }
 static void ucPumpWebViewsOnce(void) {
+    ucDumpNativeTexts();      // v4.8：控件树文本诊断（内部 10s 节流 + 内容去重）
     ucDeclineOpenApp();       // v3.5：不受场景门控，任何页面出现「请求打开其它APP」都自动取消
     ucRefreshSceneActive();   // v2.2：先刷新任务场景（决定秒过/点击是否允许）
     ucRotationTick();         // v2.3：跨任务轮转调度（农场↔元宝）
@@ -1109,14 +1142,45 @@ static BOOL ucFireGestureOn(UIView *v) {
     }
     return NO;
 }
-static BOOL ucTapTextInView(UIView *v, NSString *target, NSString *tag) {
-    if (!v || v.hidden || v.alpha < 0.01) return NO;
+// v4.8：原生控件树文本快照。之前全靠猜入口文案，日志里看不到「我的」页到底有哪些可点元素；
+// 每 10 秒打一次、内容变化才输出，便于按真实文案定位入口。
+static void ucCollectNativeTexts(UIView *v, NSMutableArray *out, int depth) {
+    if (!v || v.hidden || v.alpha < 0.01 || out.count >= 60 || depth > 24) return;
     NSString *t = ucNativeLabelText(v);
-    // v4.7：放宽为「包含匹配 + 20 字上限」——v4.6 日志原生控件树一次都没命中「芭芭农场」，
-    // 精确全等 + 10 字上限太严（首页快捷入口文字常带后缀/空格）。主通道已是 H5 DOM 点击，这里是兜底。
+    if (t.length <= 30) {
+        NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (trim.length) [out addObject:[NSString stringWithFormat:@"%@(%@)", trim, NSStringFromClass([v class])]];
+    }
+    for (UIView *s in v.subviews) ucCollectNativeTexts(s, out, depth + 1);
+}
+static void ucDumpNativeTexts(void) {
+    static NSTimeInterval last = 0;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (now - last < 10.0) return;
+    last = now;
+    UIWindow *win = [UIApplication sharedApplication].keyWindow;
+    if (!win) return;
+    NSMutableArray *a = [NSMutableArray array];
+    ucCollectNativeTexts(win, a, 0);
+    NSString *snap = [a componentsJoinedByString:@" , "];
+    static NSString *prev = nil;
+    if ([snap isEqualToString:prev]) return;
+    prev = snap;
+    UCLog([NSString stringWithFormat:@"NATIVE TEXTS [%lu] %@", (unsigned long)a.count, snap]);
+}
+// v4.8：两遍扫描（mode 0 精确相等优先，mode 1 包含匹配兜底），避免「我的」精确项被
+// 「我的收藏」之类长文案抢先命中。同时修复 v4.7 引入的严重回归：t 为 nil 时 trim=nil，
+// 给 nil 发 rangeOfString: 返回 {0,0}，0 != NSNotFound 恒真 → 每个无文字视图(含 UIWindow)都被
+// 判为命中，ucTapTextInView 立刻 return YES 阻断子视图遍历，日志刷 `NATIVE OPEN FARM ENTRY '(null)' class=UIWindow ok=0`。
+static BOOL ucTapTextInViewMode(UIView *v, NSString *target, NSString *tag, int mode) {
+    if (!v || v.hidden || v.alpha < 0.01 || !target.length) return NO;
+    NSString *t = ucNativeLabelText(v);
     if (t.length <= 20) {
         NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if ([trim rangeOfString:target].location != NSNotFound) {
+        BOOL hit = NO;
+        if (trim.length) hit = (mode == 0) ? [trim isEqualToString:target]
+                                           : ([trim rangeOfString:target].location != NSNotFound);
+        if (hit) {
             BOOL ok = NO;
             UIView *cur = v;
             for (int i = 0; i < 16 && cur; i++) {
@@ -1130,18 +1194,28 @@ static BOOL ucTapTextInView(UIView *v, NSString *target, NSString *tag) {
             if (!ok) ok = [v accessibilityActivate];
             // v3.6：首页「芭芭农场」入口 UCHomeFameSiteElement 三种方式都点不动，用合成真实触摸兜底
             if (!ok) ok = ucSyntheticTapOn(v);
-            UCLog([NSString stringWithFormat:@"NATIVE %@ '%@' class=%@ ok=%d",
-                   tag, trim, NSStringFromClass([v class]), ok]);
+            UCLog([NSString stringWithFormat:@"NATIVE %@ '%@' class=%@ ok=%d mode=%d",
+                   tag, trim, NSStringFromClass([v class]), ok, mode]);
             return YES;   // 命中即返回，避免同名父/子控件被重复点
         }
     }
-    for (UIView *sub in v.subviews) if (ucTapTextInView(sub, target, tag)) return YES;
+    for (UIView *sub in v.subviews) if (ucTapTextInViewMode(sub, target, tag, mode)) return YES;
     return NO;
+}
+static BOOL ucTapTextInView(UIView *v, NSString *target, NSString *tag) {
+    return ucTapTextInViewMode(v, target, tag, 0) || ucTapTextInViewMode(v, target, tag, 1);
 }
 // v3.5：打开 APP 后自动跳任务页 —— 原生点击首页「芭芭农场」入口，让 UC 走自己的正常页面栈。
 // v3.3/v3.4 的 loadRequest 命中了不可见的预加载 webview（日志有 SCENE -> ACTIVE 和 DOM dump，
 // 但屏幕仍是首页），所以用户看到「打开 APP 无反应」。现在改为真正点首页图标。
 static NSTimeInterval ucLastHomeTap = 0;
+static NSTimeInterval ucLastMineTap = 0;
+// v4.8：用户明确「农场和金币任务页面在我的页面里面」→ 入口不在首页，先点底部「我的」tab，
+// 再在「我的」页里找任务入口。文案按真实控件树 NATIVE TEXTS 日志可继续扩充。
+static NSArray<NSString *> *UCTaskEntryWords(void) {
+    return @[@"芭芭农场", @"金币任务", @"金币中心", @"领金币", @"赚金币",
+             @"集元宝", @"领元宝", @"农场", @"金币"];
+}
 static BOOL ucAutoOpenTaskPage(void) {
     if (!ucafEnabled || ucRotStopped) return NO;
     BOOL needResume = ucRotPaused;
@@ -1151,10 +1225,32 @@ static BOOL ucAutoOpenTaskPage(void) {
     if (now - ucLastHomeTap < 12.0) return NO;         // 点击冷却，留时间给 UC 开页
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
         if (w.hidden) continue;
-        if (ucTapTextInView(w, @"芭芭农场", @"OPEN FARM ENTRY")) {
-            ucLastHomeTap = now; ucAutoOpenTries++; ucLastProgress = now;
-            if (needResume) { ucRotPaused = NO; UCLog(@"ROT RESUME after re-entering task page"); }
+        // ① 已经在「我的」页（或任意页面）→ 优先点任务入口
+        for (NSString *word in UCTaskEntryWords()) {
+            if (ucTapTextInView(w, word, @"OPEN TASK ENTRY")) {
+                ucLastHomeTap = now; ucAutoOpenTries++; ucLastProgress = now;
+                if (needResume) { ucRotPaused = NO; UCLog(@"ROT RESUME after re-entering task page"); }
+                return YES;
+            }
+        }
+        // ② 没入口 → 先点底部「我的」tab（只做精确匹配，避免误点「我的收藏」）
+        if (now - ucLastMineTap > 15.0 &&
+            ucTapTextInViewMode(w, @"我的", @"OPEN MINE TAB", 0)) {
+            ucLastMineTap = now; ucLastProgress = now;
+            UCLog(@"AUTO OPEN: tapped 我的 tab, waiting for 我的 page");
             return YES;
+        }
+    }
+    // ③ 控件树里连「我的」都扫不到（UC 自定义 tabbar 无文字）→ 坐标兜底点底部最右 tab。
+    // 只在 v4.8 修好 UIEvent 后才有意义；20 秒冷却避免连点。
+    if (now - ucLastMineTap > 20.0) {
+        UIWindow *win = [UIApplication sharedApplication].keyWindow;
+        if (win) {
+            CGFloat bottom = win.safeAreaInsets.bottom;
+            CGPoint p = CGPointMake(win.bounds.size.width * 0.90,
+                                    win.bounds.size.height - bottom - 25.0);
+            ucSyntheticTapAtWindowPoint(p, @"MINE TAB FALLBACK");
+            ucLastMineTap = now;
         }
     }
     // v4.6 根因修复：彻底删掉「用写死种子 URL loadRequest」的兜底。
@@ -1165,7 +1261,7 @@ static BOOL ucAutoOpenTaskPage(void) {
     // 用户实测：手动从链接/首页图标进任务页不会弹这个框 → 差异就在进入方式与 URL，不在页面。
     // 因此找不到首页图标时宁可等待重试（下次 pump 再点），绝不制造一次错误的导航。
     // v4.7：原生控件树找不到标签属正常（首页是 H5），入口点击由 JS homeEntry() 负责，日志不再误报"等待"。
-    if ((int)now % 10 < 2) UCLog(@"AUTO OPEN: no native 芭芭农场 label (H5 entry handled by JS)");
+    if ((int)now % 10 < 2) UCLog(@"AUTO OPEN: no 我的/task entry label (see NATIVE TEXTS)");
     return NO;
 }
 // 由 pump（每2秒）调用。busy 锁防止异步回调交错污染状态。
@@ -1233,7 +1329,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.7 (H5 homepage entry tap -> auto task page, no seed-URL navigation) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.8 (mine-tab entry chain + UIEvent KVC fix + native text dump) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
