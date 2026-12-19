@@ -3,6 +3,7 @@
 #import <WebKit/WebKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
@@ -77,6 +78,19 @@ static BOOL ucSceneActive = NO;
 static NSTimeInterval ucLastSceneSeen = 0;   // 最后一次看到任务页的时间（离开后给 60 秒缓冲让广告流程走完）
 static NSHashTable *allWebViews = nil;       // 前置声明（实体定义在模块3，构造函数时已初始化）
 static void ucRotationTick(void);            // 前置声明（实体在模块6，pump 中调用）
+static BOOL ucTapTextInView(UIView *v, NSString *target, NSString *tag);  // 实体在模块6
+// v3.5：只认屏幕上真正可见的 webview。UC 会预加载大量 about:blank / CSJ 广告 webview，
+// v3.4 的自动跳转就打在其中一个不可见 webview 上：日志出现 SCENE -> ACTIVE、
+// DOM 也 dump 出来了，但屏幕始终停在首页 —— 用户看到「打开 APP 无反应」。
+static BOOL UCWebViewVisible(WKWebView *wv) {
+    if (!wv || wv.hidden || wv.alpha < 0.01) return NO;
+    if (![wv isKindOfClass:[WKWebView class]]) return NO;
+    UIWindow *win = wv.window;
+    if (!win || win.hidden || win.alpha < 0.01) return NO;
+    CGRect r = [wv convertRect:wv.bounds toView:win];   // 过滤零尺寸 / 屏外预加载 webview
+    if (r.size.width < 100 || r.size.height < 100) return NO;
+    return CGRectIntersectsRect(r, win.bounds);
+}
 
 // 强域：农场/元宝任务页本身——看到即激活场景
 static BOOL UCIsTaskURL(NSString *url) {
@@ -104,6 +118,7 @@ static BOOL UCIsAdSceneURL(NSString *url) {
 static void ucRefreshSceneActive(void) {
     BOOL seenTask = NO, seenAd = NO;
     for (WKWebView *wv in [allWebViews allObjects]) {
+        if (!UCWebViewVisible(wv)) continue;   // v3.5：不可见的预加载 webview 不能激活场景
         NSString *url = wv.URL.absoluteString;
         if (UCIsTaskURL(url)) { seenTask = YES; break; }
         if (UCIsAdSceneURL(url)) seenAd = YES;
@@ -289,6 +304,11 @@ static NSString *UCInjectJS(void) {
     "if(done){window.__ucafRound++;window.__ucafPhase='idle';window.__ucafNativeSkip=0;window.__ucafAdSig='';"
     "P('ROUND '+window.__ucafRound+' DONE (ad returned)');return;}}"
     "var cs=cands();"
+    // v3.5：首次进农场会弹「一键绑定送大额肥料 / 同意并登录 / 不同意」授权层，
+    // 不点掉任务列表根本不渲染（v3.4 日志 EL[0..4] 全是这个弹窗、TASKS=0）。
+    "if(isFarm()){for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
+    "if(lt.length<=10&&/同意并登录|同意授权|授权并登录|立即登录|一键绑定/.test(lt)){"
+    "doClick(cs[li].e,lt,'login');return;}}}"
     // v3.0：领取 > 跳过/返回 > 任务列表（按任务行去重后轮流点）
     "var claim=null,skip=null,ads=[],seen={};"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
@@ -321,7 +341,10 @@ static NSArray<NSString *> *UCNativeKeywords(void) {
     // 用户截图实证：图1「跳过」→ 图2「残忍离开」→ 发800肥料
     // 补充穿山甲/常见广告 SDK 的跳过按钮变体文案
     // 注意：不加「关闭」「×」等泛化词——原生层遍历所有窗口，会误点 UC 任意弹窗的关闭钮
-    return @[@"跳过", @"残忍离开", @"跳过广告", @"关闭广告", @"不看了", @"放弃奖励"];
+    // v3.5：按用户要求补「X 返回」类文案（×/✕/✖/返回农场/我知道了）。
+    // 仍不放「关闭」这种泛化词，避免误点 UC 任意弹窗；原生层只在任务场景激活时扫描。
+    return @[@"跳过", @"残忍离开", @"跳过广告", @"关闭广告", @"不看了", @"放弃奖励",
+             @"×", @"✕", @"✖", @"返回农场", @"我知道了"];
 }
 static NSString *ucNativeLabelText(UIView *v) {
     if ([v isKindOfClass:[UILabel class]]) {
@@ -377,7 +400,7 @@ static NSMutableDictionary *ucLastNat = nil;  // text -> last click ts
 static BOOL ucScanNative(UIView *v, NSString *txt) {
     if (!v || v.hidden || v.alpha < 0.01) return NO;
     NSString *t = ucNativeLabelText(v);
-    if (t.length >= 2 && t.length <= 20) {
+    if (t.length >= 1 && t.length <= 20) {   // v3.5：放宽到 1 字，才能命中「×/✕/✖」
         NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         for (NSString *kw in UCNativeKeywords()) {
             if ([trim isEqualToString:kw] || [trim rangeOfString:kw].location != NSNotFound) {
@@ -449,8 +472,12 @@ static BOOL ucDeclineOpenApp(void) {
     }
     if (!ask) return NO;
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden) continue;
         if (ucTapButtonText(w, @"拒绝")) return YES;
         if (ucTapButtonText(w, @"取消")) return YES;
+        // v3.5：UC 弹窗按钮常是 UILabel / 自定义 view，不是 UIButton
+        if (ucTapTextInView(w, @"拒绝", @"DECLINE OPEN APP")) return YES;
+        if (ucTapTextInView(w, @"取消", @"DECLINE OPEN APP")) return YES;
     }
     return NO;
 }
@@ -472,7 +499,6 @@ static BOOL ucHoldNativeSkip(void) {
 }
 static void ucNativeTimerTick(void) {
     if (!ucafEnabled || !ucSceneActive) return;   // 只在任务场景内点原生按钮
-    ucDeclineOpenApp();                           // v3.2：禁止跳到外部 App
     if (ucHoldNativeSkip()) return;               // v3.1：外部体验页不点跳过
     static NSInteger dumpCounter = 0;
     NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
@@ -502,6 +528,7 @@ static void attachWebView(id obj) {
     UCLog([NSString stringWithFormat:@"attached WKWebView class=%@", NSStringFromClass([obj class])]);
 }
 static void ucPumpWebViewsOnce(void) {
+    ucDeclineOpenApp();       // v3.5：不受场景门控，任何页面出现「请求打开其它APP」都自动取消
     ucRefreshSceneActive();   // v2.2：先刷新任务场景（决定秒过/点击是否允许）
     ucRotationTick();         // v2.3：跨任务轮转调度（农场↔元宝）
     // v2.7 诊断：把当前所有 webview 的 URL 打出来（变化时、限频），定位“任务页没被识别”的问题
@@ -513,7 +540,8 @@ static void ucPumpWebViewsOnce(void) {
         WKWebView *w0 = wvs0[i];
         NSString *u0 = w0.URL.absoluteString ?: @"(nil)";
         if (u0.length > 110) u0 = [u0 substringToIndex:110];
-        [urlParts addObject:[NSString stringWithFormat:@"%@:%@", NSStringFromClass([w0 class]), u0]];
+        [urlParts addObject:[NSString stringWithFormat:@"%@%@:%@", UCWebViewVisible(w0) ? @"*" : @"-",
+                             NSStringFromClass([w0 class]), u0]];
     }
     NSString *urlDump = [urlParts componentsJoinedByString:@" | "];
     NSTimeInterval nowDump = [NSDate date].timeIntervalSince1970;
@@ -678,10 +706,9 @@ static NSString *ucLastNavTag = nil;        // 上次导航目标
 static NSInteger ucNavFails = 0;            // 连续无进展切页次数
 static NSTimeInterval const kUCIdleSwitch = 90.0;  // 空闲阈值（覆盖浏览时长任务的 N 秒）
 static NSTimeInterval const kUCNavCooldown = 30.0; // 同一目标导航冷却，防反复 loadRequest
-// v3.3：打开 APP 后自动从首页跳进农场（用户要求：打开APP→自动进任务页→自动做→循环）
+// v3.5：打开 APP 后自动从首页跳进农场（用户要求：打开APP→自动进任务页→自动看广告→跳过/残忍离开→循环）
 static NSTimeInterval ucAutoOpenAt = 0;
 static NSInteger ucAutoOpenTries = 0;
-static BOOL ucAutoOpenedTask = NO;
 
 static BOOL UCIsFarmURL(NSString *u) {
     return u && ([u rangeOfString:@"ucfarm"].location != NSNotFound
@@ -703,15 +730,16 @@ static NSString *ucNormURL(NSString *u) {
 // 找到当前在任务页的 webview，并回报在哪个任务（0农场 1元宝 -1无）
 static WKWebView *ucTaskWebView(NSInteger *whereOut) {
     for (WKWebView *wv in [allWebViews allObjects])
-        if (UCIsFarmURL(wv.URL.absoluteString)) { if (whereOut) *whereOut = 0; return wv; }
+        if (UCWebViewVisible(wv) && UCIsFarmURL(wv.URL.absoluteString)) { if (whereOut) *whereOut = 0; return wv; }
     for (WKWebView *wv in [allWebViews allObjects])
-        if (UCIsYuanbaoURL(wv.URL.absoluteString)) { if (whereOut) *whereOut = 1; return wv; }
+        if (UCWebViewVisible(wv) && UCIsYuanbaoURL(wv.URL.absoluteString)) { if (whereOut) *whereOut = 1; return wv; }
     if (whereOut) *whereOut = -1;
     return nil;
 }
 // 自学习两个入口 URL（归一化去重，避免 wf_container 等动态参数导致 119 次刷屏）
 static void ucLearnTaskURLs(void) {
     for (WKWebView *wv in [allWebViews allObjects]) {
+        if (!UCWebViewVisible(wv)) continue;   // v3.5：只学习可见页面的 URL
         NSString *u = wv.URL.absoluteString;
         NSString *norm = ucNormURL(u);
         if (UCIsFarmURL(u)) {
@@ -744,29 +772,93 @@ static void ucNavToTask(NSString *tag) {
     ucHadProgress = NO;
     UCLog([NSString stringWithFormat:@"ROT -> %@ : %@", tag, [url substringToIndex:MIN((NSUInteger)90, url.length)]]);
 }
-// v3.3：APP 打开后若还在首页/空白页，自动把该 webview 导航到农场任务页。
-// 只动 UC 自己的首页 webview，不碰新闻/视频页；最多试 3 次，避免反复 loadRequest。
-static void ucAutoOpenTaskPage(void) {
-    if (!ucafEnabled || ucRotStopped || ucAutoOpenedTask || ucAutoOpenTries >= 3) return;
-    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    if (ucAutoOpenAt == 0) ucAutoOpenAt = now + 5.0;   // 等首页加载完
-    if (now < ucAutoOpenAt) return;
-    if (now - ucLastNav < kUCNavCooldown) return;
-    for (WKWebView *wv in [allWebViews allObjects]) {
-        NSString *u = wv.URL.absoluteString ?: @"";
-        if ([u rangeOfString:@"homepage.ucweb.iphone"].location != NSNotFound ||
-            [u isEqualToString:@"about:blank"] || u.length == 0) {
-            [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kUCFarmSeed]]];
-            ucAutoOpenTries++;
-            ucLastNav = now; ucLastNavTag = @"AUTO_FARM"; ucLastProgress = now;
-            UCLog([NSString stringWithFormat:@"AUTO OPEN farm page from homepage (try %ld)", (long)ucAutoOpenTries]);
-            return;
+// v3.5：原生控件树里找指定文本的 view 并真正触发点击（首页「芭芭农场」快捷入口）。
+// 三级兜底：祖先 UIControl → UITapGestureRecognizer 的 target/action → accessibilityActivate。
+static BOOL ucFireGestureOn(UIView *v) {
+    UIView *cur = v;
+    for (int i = 0; i < 10 && cur; i++) {
+        NSArray *gs = cur.gestureRecognizers;
+        for (UIGestureRecognizer *g in gs) {
+            if (![g isKindOfClass:[UITapGestureRecognizer class]]) continue;
+            @try {
+                NSArray *targets = [g valueForKey:@"_targets"];
+                for (id tr in targets) {
+                    id target = [tr valueForKey:@"_target"];
+                    SEL action = (SEL)[[tr valueForKey:@"_action"] pointerValue];
+                    if (target && action && [target respondsToSelector:action]) {
+                        ((void (*)(id, SEL, id))objc_msgSend)(target, action, g);
+                        return YES;
+                    }
+                }
+            } @catch (NSException *e) {}
+        }
+        cur = cur.superview;
+    }
+    return NO;
+}
+static BOOL ucTapTextInView(UIView *v, NSString *target, NSString *tag) {
+    if (!v || v.hidden || v.alpha < 0.01) return NO;
+    NSString *t = ucNativeLabelText(v);
+    if (t.length <= 10) {
+        NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([trim isEqualToString:target]) {
+            BOOL ok = NO;
+            UIView *cur = v;
+            for (int i = 0; i < 16 && cur; i++) {
+                if ([cur isKindOfClass:[UIControl class]]) {
+                    [(UIControl *)cur sendActionsForControlEvents:UIControlEventTouchUpInside];
+                    ok = YES; break;
+                }
+                cur = cur.superview;
+            }
+            if (!ok) ok = ucFireGestureOn(v);
+            if (!ok) ok = [v accessibilityActivate];
+            UCLog([NSString stringWithFormat:@"NATIVE %@ '%@' class=%@ ok=%d",
+                   tag, trim, NSStringFromClass([v class]), ok]);
+            return YES;   // 命中即返回，避免同名父/子控件被重复点
         }
     }
+    for (UIView *sub in v.subviews) if (ucTapTextInView(sub, target, tag)) return YES;
+    return NO;
+}
+// v3.5：打开 APP 后自动跳任务页 —— 原生点击首页「芭芭农场」入口，让 UC 走自己的正常页面栈。
+// v3.3/v3.4 的 loadRequest 命中了不可见的预加载 webview（日志有 SCENE -> ACTIVE 和 DOM dump，
+// 但屏幕仍是首页），所以用户看到「打开 APP 无反应」。现在改为真正点首页图标。
+static NSTimeInterval ucLastHomeTap = 0;
+static BOOL ucAutoOpenTaskPage(void) {
+    if (!ucafEnabled || ucRotStopped) return NO;
+    BOOL needResume = ucRotPaused;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (ucAutoOpenAt == 0) ucAutoOpenAt = now + 4.0;   // 等首页渲染出快捷入口
+    if (now < ucAutoOpenAt) return NO;
+    if (now - ucLastHomeTap < 12.0) return NO;         // 点击冷却，留时间给 UC 开页
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden) continue;
+        if (ucTapTextInView(w, @"芭芭农场", @"OPEN FARM ENTRY")) {
+            ucLastHomeTap = now; ucAutoOpenTries++; ucLastProgress = now;
+            if (needResume) { ucRotPaused = NO; UCLog(@"ROT RESUME after re-entering task page"); }
+            return YES;
+        }
+    }
+    // 兜底：控件树里找不到入口时，只对「可见」的 UC 主首页 webview 做 loadRequest
+    if (ucAutoOpenTries < 3 && now - ucLastNav > kUCNavCooldown) {
+        for (WKWebView *wv in [allWebViews allObjects]) {
+            if (!UCWebViewVisible(wv)) continue;
+            NSString *u = wv.URL.absoluteString ?: @"";
+            if ([u rangeOfString:@"homepage.ucweb.iphone"].location != NSNotFound) {
+                [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kUCFarmSeed]]];
+                ucAutoOpenTries++; ucLastNav = now; ucLastNavTag = @"AUTO_FARM"; ucLastProgress = now;
+                UCLog(@"AUTO OPEN farm page (visible main webview fallback)");
+                return YES;
+            }
+        }
+    }
+    return NO;
 }
 // 由 pump（每2秒）调用。busy 锁防止异步回调交错污染状态。
 static void ucRotationTick(void) {
-    if (!ucafEnabled || ucRotStopped || ucRotPaused) return;
+    if (!ucafEnabled || ucRotStopped) return;
+    if (ucRotPaused) { ucAutoOpenTaskPage(); return; }  // v3.5：掉回首页时仍允许自动重新进任务页
     // 回调丢失兜底：busy 超过 10 秒强制解锁，避免轮转永久卡死
     NSTimeInterval bnow = [NSDate date].timeIntervalSince1970;
     if (ucRotBusy && bnow - ucRotBusySince > 10.0) {
@@ -777,8 +869,8 @@ static void ucRotationTick(void) {
     ucLearnTaskURLs();
     NSInteger where = -1;
     WKWebView *wv = ucTaskWebView(&where);
-    if (!wv || where < 0) { ucAutoOpenTaskPage(); return; }   // v3.3：不在任务页时自动从首页跳进去
-    ucAutoOpenedTask = YES;                                   // 已到任务页，停止首页自动跳转
+    if (!wv || where < 0) { ucAutoOpenTaskPage(); return; }   // v3.5：不在可见任务页 → 自动点首页入口进去
+    ucAutoOpenTries = 0;                                      // 已真正进任务页，重置，掉回首页还能自动再进
     ucRotBusy = YES;
     ucRotBusySince = [NSDate date].timeIntervalSince1970;
     [wv evaluateJavaScript:@"[window.__ucafRound||0,window.__ucafPhase||'',window.__ucafNoMore||0]" completionHandler:^(id r, NSError *e) {
@@ -802,8 +894,9 @@ static void ucRotationTick(void) {
         UCLog([NSString stringWithFormat:@"ROT task done: %@ empty=%d signal=%d (farm=%d yuanbao=%d)",
                where == 0 ? @"FARM" : @"YUANBAO", wasEmpty, bySignal, ucFarmEmpty, ucYuanbaoEmpty]);
         if (ucFarmEmpty && ucYuanbaoEmpty) {
-            ucRotStopped = YES;
-            UCLog(@"=== ROT ALL TASKS DONE, stop rotation ===");
+            // v3.5：用户要求「循环重复」，两页做完不停止，清空标记重新开始一轮
+            UCLog(@"=== ROT ALL TASKS DONE, restart cycle ===");
+            ucFarmEmpty = NO; ucYuanbaoEmpty = NO; ucNavFails = 0; ucLastProgress = now;
             return;
         }
         // 连续 2 页无进展 → 自动导航走不通，暂停轮转（停当前页继续做，不横跳）
@@ -830,7 +923,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.4 (rowkey-fix + skip-ts-persist + auto-open) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.5 (native home-entry + visible-webview + login-dlg) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
