@@ -276,7 +276,13 @@ static NSString *UCInjectJS(void) {
     "var EX=['已领取','已看完','明日','已完成','已获得','已收取','已达上限','已领','补贴','去参与','下载','安装','去UC','片库','短剧','小说','立即观看','去观看'];"
     "function cands(){var out=[];var els=document.querySelectorAll('button,a,div[role=button],span[role=button],[class*=btn],[class*=button],[class*=task],[class*=receive],[class*=claim],[class*=skip],[class*=close],[class*=ad]');"
     "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();"
-    "if(!t||t.length>40||t.length<1)continue;out.push({e:e,t:t});}return out;}"
+    "if(!t||t.length>40||t.length<1)continue;"
+    // v4.3：跳过已被 killDialog 隐藏的弹窗（display:none 元素 innerText 仍可能非空）
+    "var skipEl=false,p=e;for(var j=0;j<6&&p;j++){if(p.getAttribute&&p.getAttribute('data-ucaf-killed')){skipEl=true;break;}p=p.parentElement;}"
+    "if(skipEl)continue;"
+    "var st=e.ownerDocument&&e.ownerDocument.defaultView?e.ownerDocument.defaultView.getComputedStyle(e):null;"
+    "if(st&&(st.display==='none'||st.visibility==='hidden'))continue;"
+    "out.push({e:e,t:t});}return out;}"
     // v3.0：从「去完成」按钮往上找任务行标题，作为去重的 task key。
     // DOM 里每个任务有 2 个重复「去完成」+ 1 个长父节点；用 rowKey 才能一个任务只算一次。
     "function rowKey(e){var n=e,best='';"
@@ -312,6 +318,17 @@ static NSString *UCInjectJS(void) {
     "var r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
     "var t1=fireTouch(e,x,y,'touchstart',1);var t2=fireTouch(e,x,y,'touchend',0);"
     "e.click();P('CLICK['+phase+'] '+t+' touch='+t1+'/'+t2);}catch(ex){P('clickErr '+ex);}}"
+    // v4.3：UC 的 H5 授权弹窗（一键绑定送大额肥料/同意并登录）不认合成事件（isTrusted=false），
+    // touch=1/1 派发成功也点不掉。用户实际已登录，此弹窗只是绑定引导层 → 直接移除 DOM，露出任务列表。
+    // 策略：从「同意并登录」按钮向上找祖先容器，命中含「绑定/同意并登录/大额肥料」且尺寸适中的浮层，display:none。
+    "function killDialog(btn){try{var n=btn;var hit=null;"
+    "for(var i=0;i<8&&n&&n.parentElement;i++){n=n.parentElement;"
+    "var txt=(n.innerText||'').replace(/\\s+/g,' ').trim();"
+    "var rect=n.getBoundingClientRect();"
+    "if(/同意并登录|一键绑定|绑定淘宝/.test(txt)&&txt.length<160&&rect.width>150&&rect.height>80&&rect.height<700){hit=n;break;}}"
+    "if(hit){hit.style.setProperty('display','none','important');hit.setAttribute('data-ucaf-killed','1');"
+    "P('DIALOG killed tag='+hit.tagName+' h='+Math.round(hit.getBoundingClientRect().height));return 1;}"
+    "P('DIALOG kill miss');return 0;}catch(e){P('DIALOG killErr '+e);return 0;}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
     // v2.1：跳过/关闭按钮不受 isFarm 门控（穿山甲广告页在 csj/其他域，H5 跳过按钮也必须能点）
     // v3.8 关键修复：旧版 `if(!window.__ucafScene)return` 把 tick 全挡住了——UC 每次进广告都重建
@@ -345,7 +362,7 @@ static NSString *UCInjectJS(void) {
     "if(/同意并登录|同意授权|授权并登录|立即登录|同意并继续|一键登录/.test(lt)){lg=cs[li];break;}}"
     "if(!lg)for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
     "if(lt.length<=6&&!/[!！]/.test(lt)&&/一键绑定|绑定登录|去登录/.test(lt)){lg=cs[li];break;}}"
-    "if(lg){doClick(lg.e,lg.t,'login');return;}}"
+    "if(lg){doClick(lg.e,lg.t,'login');killDialog(lg.e);window.__ucafLoginTried=Date.now();return;}}"
     // v3.0：领取 > 跳过/返回 > 任务列表（按任务行去重后轮流点）
     "var claim=null,skip=null,ads=[],seen={};"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
@@ -1016,7 +1033,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.2 (fix initTouchEvent TouchList + full yuanbao URL) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.3 (kill login dialog DOM + filter hidden) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
