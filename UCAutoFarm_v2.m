@@ -261,12 +261,14 @@ static NSString *UCInjectJS(void) {
     "if(!t||t.length>40||t.length<1)continue;out.push({e:e,t:t});}return out;}"
     // v3.0：从「去完成」按钮往上找任务行标题，作为去重的 task key。
     // DOM 里每个任务有 2 个重复「去完成」+ 1 个长父节点；用 rowKey 才能一个任务只算一次。
-    "function rowKey(e){var n=e;for(var i=0;i<7&&n;i++){var t=(n.innerText||n.textContent||'').replace(/\\s+/g,' ').trim();"
-    // v3.1：只保留 UC 站内可完成的任务；外部 App/下载/体验类点了也完不成，直接跳过。
-    // v3.2：禁止一切跳转类任务（外链/外部 App/访问/逛/搜索/体验），只保留站内看视频/看广告。
-    "if(/已领|已核销|待核销|已完成|邀人助力|10\\/10|短剧|小说|下载|安装|斗地主|头条|支付宝|美团|桌面组件|千问|去已有|人加购|体验|跳转|打开|访问|逛|淘宝|商品|搜索|客户端|APP|app|去UC|片库|补贴|去参与/.test(t))return '';"
-    "if(t.length>8&&t.length<120&&(/\\d+\\/\\d+/.test(t)||/\\+\\d+/.test(t)))return t;n=n.parentElement;}"
-    "return (e.innerText||e.textContent||'').trim();}"
+    "function rowKey(e){var n=e,best='';"
+    // v3.4：黑名命中时继续往上找真正的任务行，不再直接 return ''。
+    // 旧版被「500 看广告领奖 0/10 600 逛蚂蚁庄园 600 头条极速版」这种横向容器误杀，导致农场 TASKS=0。
+    "for(var i=0;i<7&&n;i++){var t=(n.innerText||n.textContent||'').replace(/\\s+/g,' ').trim();"
+    "if(t.length>8&&t.length<120&&(/\\d+\\/\\d+/.test(t)||/\\+\\d+/.test(t))){"
+    "if(/已领|已核销|待核销|已完成|邀人助力|10\\/10|短剧|小说|下载|安装|斗地主|头条|支付宝|美团|桌面组件|千问|去已有|人加购|体验|跳转|打开|访问|逛|淘宝|商品|搜索|客户端|APP|app|去UC|片库|补贴|去参与/.test(t)){n=n.parentElement;continue;}"
+    "best=t;break;}n=n.parentElement;}"
+    "return best||(e.innerText||e.textContent||'').trim();}"
     "function match(t,arr){for(var k=0;k<arr.length;k++){if(t.indexOf(arr[k])>=0)return true;}return false;}"
     "function excluded(t){return match(t,EX);}"
     "function doClick(e,t,phase){try{var nw=Date.now();if(window.__ucafClicked[t]&&nw-window.__ucafClicked[t]<8000)return;window.__ucafClicked[t]=nw;"
@@ -343,10 +345,12 @@ static NSString *ucNativeLabelText(UIView *v) {
     return nil;
 }
 // v2.9：原生点到「跳过/残忍离开」后通知页面 JS —— 本轮广告已返回，任务计数会自动 +1。
-// 旧版只靠 H5 的 CLAIM 按钮判定完成，UC 这个页面根本没有领取按钮，导致 phase 卡在 watching。
+// v3.4：时间戳同时保存在原生侧，每次 pump 重新推给页面，避免广告页切换导致 JS 上下文重置丢标记。
+static NSTimeInterval ucLastNativeSkipAt = 0;
 static void ucNotifyNativeSkip(NSString *txt) {
     if ([txt rangeOfString:@"跳过"].location == NSNotFound &&
         [txt rangeOfString:@"残忍离开"].location == NSNotFound) return;
+    ucLastNativeSkipAt = [NSDate date].timeIntervalSince1970;
     for (WKWebView *wv in [allWebViews allObjects]) {
         [wv evaluateJavaScript:@"window.__ucafNativeSkip=Date.now();" completionHandler:nil];
     }
@@ -522,9 +526,10 @@ static void ucPumpWebViewsOnce(void) {
         [wv evaluateJavaScript:@"window.__ucafInstalled?1:0" completionHandler:^(id r, NSError *e) {
             if (![r boolValue]) { [wv evaluateJavaScript:UCInjectJS() completionHandler:nil]; UCLog(@"fallback inject JS"); }
         }];
-        // 开关 + 场景状态同步给页面 JS（每次 tick 都推，页面跳转新建 JS 上下文也能立刻纠正）
-        NSString *gate = [NSString stringWithFormat:@"window.__ucafEnabled=%d;window.__ucafScene=%d;",
-                          ucafEnabled ? 1 : 0, ucSceneActive ? 1 : 0];
+        // 开关 + 场景状态 + 原生跳过时间戳同步给页面 JS（每次 tick 都推，页面跳转新建 JS 上下文也能立刻纠正）
+        long long skipMs = (long long)(ucLastNativeSkipAt * 1000.0);
+        NSString *gate = [NSString stringWithFormat:@"window.__ucafEnabled=%d;window.__ucafScene=%d;window.__ucafNativeSkip=%lld;",
+                          ucafEnabled ? 1 : 0, ucSceneActive ? 1 : 0, skipMs];
         [wv evaluateJavaScript:gate completionHandler:nil];
         // v2.9：读完即清空，避免同一条 CLICK 每 2 秒重复打一遍（之前日志刷屏 203 次其实是重复输出）
         [wv evaluateJavaScript:@"(function(){var l=window.__ucafLog&&window.__ucafLog.length?window.__ucafLog.join('\\n'):'';window.__ucafLog=[];return l;})()" completionHandler:^(id result, NSError *err) {
@@ -825,7 +830,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.3 (auto-open task page + no-jump + x600) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.4 (rowkey-fix + skip-ts-persist + auto-open) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
