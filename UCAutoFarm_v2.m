@@ -19,6 +19,10 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v5.6（2026-12-19）：【关闭无效主动领奖】v5.5 日志实证主动 claim（TASK claim try）发的
+ *   `type=award` 请求 kps 空、无 sign → `INVALID_PARAM 请求sign参数不能为空`，发不了奖还白发请求惹风控。
+ *   关闭该 3 次主动 claim，只保留诊断日志；真正到账靠「看视频→广告结束→页面自己发 complete」。
+ *   v5.5 已验证：助力链接进农场页、PAGE READY、CLICK[ad]、广告 x600 秒过、ROUND DONE 全部正常。
  * v5.5（2026-12-19）：【改用 UC 农场助力分享链接】用户提供真正的助力链接
  *   `broccoli.uc.cn/apps/rdQllWtH2/routes/wgu3f05dw22o?...&inviteCode=Q1452399577&entry=farmbbzhong`。
  *   该链接靠 sspi/ssmi/inviteCode 免登录（无 sign_wg/kps_wg，不会过期弹登录）——正是手动进不弹框的原因。
@@ -684,8 +688,9 @@ static NSString *UCInjectJS(void) {
     "if(vs[i].state===7||vs[i].state===2||vs[i].needReceive===true&&vs[i].state>=2)pend.push(vs[i]);}"
     "var ss=[];for(var k in st)ss.push(k+':'+st[k]);"
     "P('TASKS n='+vs.length+' states='+ss.join(',')+' claimable='+pend.length);"
-    "for(var q=0;q<pend.length&&q<3;q++){var t=pend[q];P('TASK claim try id='+t.id+' st='+t.state+' '+String(t.name||'').slice(0,20));"
-    "(function(tt){_api('POST','/task/triggerTask',{kps:_kps(),appId:'uc_baba_farm_task',taskId:tt.id,type:'award',requestId:_uuid(),salt:'sy5th908xb9bmgiz2ssy0cykzezkq1jf'},function(e2,j2){P('TASK claim resp id='+tt.id+' '+(j2?((j2.success)+'/'+(j2.code||'')+'/'+(j2.msg||'')):e2));});})(t);}"
+    // v5.6：关闭主动 claim。v5.5 日志实证 type=award 请求 kps 空/无 sign → INVALID_PARAM，
+    // 发不了奖还白发请求惹风控。真正的到账靠「看视频→广告结束→页面自己发 complete」链路。
+    "for(var q=0;q<pend.length&&q<3;q++){var t=pend[q];P('TASK claimable(idle) id='+t.id+' st='+t.state+' '+String(t.name||'').slice(0,20)+' [no auto-claim: needs page sign]');}"
     "});};"
     // v5.0：框架事件处理器直调（React/Rax props 上的 onClick），绕开 isTrusted=false 的限制
     "function _hclick(e){try{var n=e;for(var d=0;d<4&&n;d++,n=n.parentElement){var ks=Object.keys(n);for(var i=0;i<ks.length;i++){var k=ks[i];"
@@ -1862,7 +1867,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.5 (UC farm invite link -> scene recognition + task loop) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.6 (disable invalid auto-claim; rely on page complete) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
