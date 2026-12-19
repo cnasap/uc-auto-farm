@@ -19,6 +19,10 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v5.4（2026-12-19）：【导航目标改为 UC 农场任务页】v5.3 日志实证 URL 导航成功进任务页
+ *   并跑通 ROUND 1/2/3（十几版来首次闭环），但进的是元宝页(walfare)。用户要求按农场任务页(ucfarm)做。
+ *   把内置兜底 URL 从元宝换成农场种子；ucaf_url.txt/剪贴板仍优先（放新鲜的农场 URL 覆盖）。
+ *   农场残缺种子会弹「同意并登录」引导层，但 v5.3 证明该层不挡任务循环。
  * v5.3（2026-12-19）：【动态任务页 URL 导航】UIKit 合成/直接调 action/IOKit 系统触摸三条自动点击路
  *   全试过且失败（IOKit 符号与派发全成功但页面仍不切，根因：TrollStore 注入的普通 App 无
  *   platform-application entitlement，系统丢弃注入事件）。用户要求改走 URL 导航。
@@ -139,25 +143,11 @@ static void UCResetLog(void) { fclose(fopen([UCLogPath() UTF8String], "w")); }
 
 #pragma mark - v5.3：动态任务页 URL（文件 / 剪贴板 / 内置兜底）
 
-// v5.3：内置兜底 URL（用户提供的完整元宝任务页 URL，base64 存避免转义问题）
+// v5.4：内置兜底 URL = UC 农场任务页（用户要求按农场任务页做，不是元宝页）。
+// 注意：这是残缺种子（缺 sign_wg/kps_wg），可能弹「同意并登录」引导层，但 v5.3 日志证明
+// 引导层不挡任务循环（ROUND 1/2/3 照常完成）。真正新鲜 URL 请放 ucaf_url.txt 覆盖。
 static NSString *UCBuiltinTaskURL(void) {
-    static NSString *u = nil; static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSString *b64 = @"aHR0cHM6Ly9icm9jY29saS51Yy5jbi9hcHBzL05LRng1WEFoeC9yb3V0ZXMvd2FsZmFyZT93ZWJDb21wYXNzQXBwPXRydWUmY29tcGFzc19wYXJhbXM9bmFt"
-    @"ZTp1Y2xpdGV3ZWxmYXJlbmV3JnVjX3BhcmFtX3N0cj1kc2RuZnJwZmJpdmVzc2NwZ2ltaWJ0Ym1uaWpibGF1cHV0b2dwaW50bndrdHByY2htdGJkJmRzPWJU"
-    @"a3dCZWNBdlVYUkhnQS9nZHlBSGJIc0tmVXdtd3RNSUkrcVBWZHlvY2NEa2clM0QlM0QmZG49MTIwNDUwMzMwNDQxLTMyZDQ4ODNiJmZyPWlwaG9uZSZwZj00"
-    @"NCZiaT05OTcmdmU9MTkuMy4wLjMxMjEmc3M9NDE0eDczNiZtaT1pUGhvbmU5LDImYnQ9VUMmYm09V1dXJm5pPWJUa3dCUms4USt2UWxlcWRMdlo5SkdvanRN"
-    @"N21aMXJ5NjZRZGU1U0N0RXMwbncrbCZqYj0yJmxhPXpoLWNuJnVwPXM6aVA0LlglN0NmOmlwaG9uZSU3Q206aVBob25lJTdDYjphcHBsZSZ1dD1BQVRNZ0o3"
-    @"OWJxRTZCUloyOThCWUZoSDl2cTFBNEtWd2JwNUFMVG12OHJZakJnJTNEJTNEJm9nPUdSJnBpPTEyNDJ4MjIwOCZudD0yJm53PVdJRkkmcHI9VUNCcm93c2Vy"
-    @"Jm10PUpwUUJzMVZMUE0zN0hCS2lpVjZJbW1LSmE3M1Y5VElLJmJkPWFwcGxlJnBjPUFBU1p0ZzMwSjZjRVpHbDBtZUI5aGowRU12azJnQWFNTnpHTnBGdDUv"
-    @"MVdyMjJ4QTc4RmMyeC9ESlhBNUZtbHJIZHpmYnhNZnZpeFJNNUtHaWlJUEJ5SkQmdWNfYml6X3N0cj1TOmN1c3RvbSU3Q0M6ZnVsbF9zY3JlZW4lN0NPUFQ6"
-    @"SU1NRVJTSVZFQDEmc2lnbl93Zz1BQVN5M2dnTWJYVmZIYnRUd3hPSFVxRTZSSHVLYk52allieFlDSndoSHljeVlKUStpdHQvZWF3aUh0VS9mMXh1eld3JTNE"
-    @"Jmtwc193Zz1BQVRnVFlLQ04veXQxVG50cHpxcmxDaHh3MFVnS24weDBVakpIbnNYQWhEQnBLRkhEYVZzZFE4eFFqTFE4ZmxGQ0Z5YUlmUlBoanZVTkRIUkp6"
-    @"L2YxaTZ5TUdiSHhHajIvL1AwaTlKUHlVclhYUSUzRCUzRCZ2Y29kZT0xNzk3NjcyMDI4Mzc0JmVudHJ5PW1pbmd6aGFuc2hpeWFuJndmX2NvbnRhaW5lcj0x";
-        NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
-        u = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
-    });
-    return u;
+    return @"https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&ds=bTkwBecAvUXRHgA%2FgdyAHbHsKfUwmwtMII%2BqPVdyoccDkg%3D%3D&dn=120450330441-32d4883b&fr=iphone&pf=44&bi=997";
 }
 // URL 文件位置：UC Documents/ucaf_url.txt（和日志同目录，Filza 可直接放/改）
 static NSString *UCURLFilePath(void) {
@@ -1863,7 +1853,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.3 (dynamic task URL: file/clipboard/builtin -> loadRequest) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.4 (dynamic task URL -> FARM page, file/clipboard/builtin) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
