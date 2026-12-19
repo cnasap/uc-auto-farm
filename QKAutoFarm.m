@@ -103,7 +103,7 @@ static NSString *qkLastPanelText = @"";
     CGRect f = qkFloatWin.frame;
     f.origin.x += t.x; f.origin.y += t.y;
     qkFloatWin.frame = f;
-    [g setTranslation:CGPointZero inView:nil];
+    [g setTranslation:CGPointMake(0, 0) inView:nil];
 }
 - (void)refreshPanel {
     if (!qkPanelShown || !qkPanelText) return;
