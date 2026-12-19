@@ -11,7 +11,7 @@
 // v1.0  2026-12-19 首版
 // v1.1  修 kps 获取(account.getUserInfo) + 回调式 ucapi
 // v1.2  补 isHttps:false + UT/SIGN 诊断日志
-// v2.0  多套 ut 变体自适应；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
+// v2.1  多套 ut 变体自适应；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -181,7 +181,7 @@ static void QKEnsureFloatWindow(void) {
     tv.textColor = [UIColor whiteColor];
     tv.font = [UIFont systemFontOfSize:11];
     tv.editable = NO;
-    tv.text = @"夸克农场 v2.0：进入芭芭农场页面后自动开始";
+    tv.text = @"夸克农场 v2.1：进入芭芭农场页面后自动开始";
     [pv addSubview:tv];
     qkPanelText = tv;
 
@@ -208,6 +208,7 @@ static void QKEnsureFloatWindow(void) {
     pw.hidden = YES;
     qkPanelWin = pw;
     [[QKFloatCtl shared] refreshBtn];
+    [UIApplication sharedApplication].idleTimerDisabled = qkafEnabled;
     QKLog(@"floating UI created");
 }
 
@@ -298,13 +299,13 @@ static NSString *QKInjectJS(void) {
     @"function doHome(){A.busy=1;A.busyAt=Date.now();\n"
     @"req('GET','/home',null,{entry:'navi'}).then(function(r){A.busy=0;var j=r.json;if(j&&j.data&&j.data.gameInfo){var acc=j.data.gameInfo.accountInfo||{};A.left=(typeof acc.wateringLeftTimes==='number')?acc.wateringLeftTimes:-1;A.happy=(typeof acc.happyPoint==='number')?acc.happyPoint:-1;A.cost=(typeof acc.wateringCost==='number')?acc.wateringCost:-1;P('HOME '+short(r)+' left='+A.left+' happy='+A.happy+' cost='+A.cost);A.uiMsg='剩余施肥'+A.left+' 肥料'+A.happy;nextPhase('water');}\n"
     @"else{P('HOME FAIL '+short(r));nextPhase('signin');}});}\n"
-    @"function doWater(){if(Date.now()-A.last<1400+Math.random()*1200){return;}\n"
-    @"if(A.left<=0){P('WATER DONE left=0 ok='+A.waterOk);nextPhase('signin');return;}\n"
+    @"function doWater(){if(Date.now()-A.last<800+Math.random()*450){return;}\n"
+    @"if(A.left<=0){P('WATER DONE left=0 ok='+A.waterOk+' -> signin');nextPhase('signin');return;}\n"
     @"if(A.happy>=0&&A.cost>0&&A.happy<A.cost){P('WATER DONE no fert happy='+A.happy+' cost='+A.cost+' ok='+A.waterOk);nextPhase('signin');return;}\n"
     @"if(A.waterOk>=250){P('WATER DONE cap 250');nextPhase('signin');return;}\n"
     @"A.busy=1;A.busyAt=Date.now();A.last=Date.now();\n"
     @"req('POST','/watering',{appId:APP,kps:getKps(),requestId:uuid(),waterTimes:1},null).then(function(r){A.busy=0;var j=r.json;\n"
-    @"if(j&&j.success){A.waterOk++;A.left--;if(A.cost>0){A.happy-=A.cost;}if(A.waterOk%10===0||A.left===0||A.waterOk<=3){P('WATER ok #'+A.waterOk+' left='+A.left+' happy='+A.happy);}}\n"
+    @"if(j&&j.success){A.waterOk++;A.left--;if(A.cost>0){A.happy-=A.cost;}if(A.waterOk%5===0||A.left===0||A.waterOk<=3){P('WATER ok #'+A.waterOk+' left='+A.left+' happy='+A.happy);}}\n"
     @"else{A.waterFail++;P('WATER FAIL '+short(r)+' waterOk='+A.waterOk);nextPhase('signin');}});}\n"
     @"function doSignin(){A.busy=1;A.busyAt=Date.now();\n"
     @"req('GET','/task/querySignIn',null,null).then(function(r){A.busy=0;var j=r.json;var d=j&&j.data;\n"
@@ -370,7 +371,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafReset=function(){P('RESET');A.phase='boot';A.tick=0;A.busy=0;A.tCur=0;A.cCur=0;A.todo=[];A.claim=[];A.allTasks=[];A.uiTasks=[];A.uiMsg='';A.waterOk=0;A.compOk=0;A.compFail=0;A.claimOk=0;A.claimFail=0;A.waterFail=0;lsDel('qkaf_done_day');lsDel('qkaf_visited');};\n"
     @"window.__qkafUI=function(){try{\n"
     @"if(!isFarm()){return '';}\n"
-    @"var s='夸克农场 v2.0 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
+    @"var s='夸克农场 v2.1 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
     @"s+='阶段: '+A.phase+'\\n';\n"
     @"s+='剩余施肥: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
     @"s+='浇水: '+A.waterOk+'  完成: '+A.compOk+'/'+A.compFail+'  领奖: '+A.claimOk+'/'+A.claimFail+'\\n';\n"
@@ -397,7 +398,7 @@ static NSString *QKInjectJS(void) {
     @"case 'visit':doVisit();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('QKAutoFarm v2.0 JS installed');\n"
+    @"P('QKAutoFarm v2.1 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -463,7 +464,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v2.0 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v2.1 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
@@ -487,7 +488,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
 
     static NSTimer *timer = nil;
     if (!timer) {
-        timer = [NSTimer timerWithTimeInterval:1.5 repeats:YES block:^(NSTimer *tm) { QKPump(); }];
+        timer = [NSTimer timerWithTimeInterval:0.8 repeats:YES block:^(NSTimer *tm) { QKPump(); }];
         [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
     }
     static NSTimer *scanTimer = nil;
