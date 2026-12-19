@@ -121,7 +121,7 @@ static NSString *qkLastPanelText = @"";
 }
 - (void)refreshPanel {
     if (!qkPanelShown || !qkPanelText) return;
-    static CFTimeInterval lastTs = 0; CFTimeInterval now = CACurrentMediaTime();
+    static NSTimeInterval lastTs = 0; NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if (now - lastTs < 1.5) return; lastTs = now;
     UIWindow *kw = nil;
     for (UIWindow *w in [UIApplication sharedApplication].windows) { if (w.isKeyWindow && w.windowLevel < 50) { kw = w; break; } }
