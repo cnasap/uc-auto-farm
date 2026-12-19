@@ -299,7 +299,13 @@ static NSString *UCInjectJS(void) {
     "e.click();P('CLICK['+phase+'] '+t);}catch(ex){P('clickErr '+ex);}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
     // v2.1：跳过/关闭按钮不受 isFarm 门控（穿山甲广告页在 csj/其他域，H5 跳过按钮也必须能点）
-    "window.__ucafTick=function(){try{if(!window.__ucafEnabled)return;if(!window.__ucafScene)return;"
+    // v3.8 关键修复：旧版 `if(!window.__ucafScene)return` 把 tick 全挡住了——UC 每次进广告都重建
+    // webview/JS 上下文，原生 gate 推送的 scene=1 没同步进新上下文，导致 tick 一直 return，
+    // 于是登录弹窗点不掉、TASKS 恒 0、从不自动点任务。改为：enabled 明确===0 才停（undefined 放行），
+    // scene 门控直接删除（农场页由 isFarm() 判断，广告页跳过靠原生扫描，不依赖 scene 标志）。
+    "window.__ucafTick=function(){try{window.__ucafTickN=(window.__ucafTickN||0)+1;"
+    "if(window.__ucafEnabled===0)return;"
+    "if(window.__ucafTickN%5===0){P('TICK n='+window.__ucafTickN+' phase='+window.__ucafPhase+' cand='+cands().length+' en='+window.__ucafEnabled+' sc='+window.__ucafScene);}"
     "if(document.body&&/没有更多|没有更多的视频|明日再来|已领完|已做完/.test(document.body.innerText||''))window.__ucafNoMore=1;"
     // v2.9 关键修复：广告原生跳过后回到任务页 = 本轮完成。
     // 旧状态机只认 CLAIM 按钮，但 UC 这个页面是「看视频计数自动 +1」，没有领取按钮，
@@ -338,7 +344,7 @@ static NSString *UCInjectJS(void) {
     "setInterval(function(){if(window.__ucafPhase==='watching'){P('watch-timeout reset');window.__ucafPhase='idle';}},10000);"
     "setInterval(window.__ucafTick,2000);"
     // dump：把当前页所有按钮文本导出（供用户回传精确 selector；只在农场页）
-    "window.__ucafDump=function(){if(!isFarm())return '';var a=['URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor];"
+    "window.__ucafDump=function(){if(!isFarm())return '';var a=['URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cands().length];"
     "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push('EL['+i+']='+cs[i].t);return a.join('\\n');};"
     // v3.7 PROBE：hook XHR/fetch，抓 triggerTask 请求的调用栈 + sign，用于定位页面自己的完成函数（B 路线）
     "try{var _open=XMLHttpRequest.prototype.open,_send=XMLHttpRequest.prototype.send;"
@@ -417,7 +423,8 @@ static BOOL ucSyntheticTapOn(UIView *v) {
         [t setValue:hit forKey:@"_view"];
         [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_locationInWindow"];
         [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_previousLocationInWindow"];
-        [t setValue:[NSValue valueWithCGPoint:[hit convertPoint:wp fromView:win]] forKey:@"_locationInView"];
+        // v3.8：iOS14 的 UITouch 没有 _locationInView 这个 KVC key，setValue 会抛 NSUnknownKeyException
+        // 导致整个合成触摸失败。该 key 非必需（系统从 _locationInWindow + _view 推导），直接移除。
         [t setValue:@(1) forKey:@"_tapCount"];
         [t setValue:@(UITouchTypeDirect) forKey:@"_type"];
         [t setValue:@(UITouchPhaseBegan) forKey:@"_phase"];
@@ -985,7 +992,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.7 PROBE (hook XHR/fetch triggerTask stack) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.8 (fix tick scene-gate + synth-tap KVC + probe JS) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
