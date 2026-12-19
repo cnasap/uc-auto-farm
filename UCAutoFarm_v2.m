@@ -473,7 +473,10 @@ static NSString *UCInjectJS(void) {
     "function P(s){window.__ucafLog.push(s);if(window.__ucafLog.length>400)window.__ucafLog.shift();}"
     // v2.1：芭芭农场 + 看广告集元宝 两类任务页都认
     // 农场：farm.uc.cn / broccoli.uc.cn；元宝任务中心：URL 含 task/welfare/yuanbao/猪猪 等关键词
+    // v6.0：助力分享页(rdQllWtH2/inviteCode/helpPlant)不是任务页，必须排除。
+    // v5.9 日志 ROUND 1 DONE 打在 rdQllWtH2（CAND=3「权限/隐私/功能」）——助力页也在跑状态机并假完成。
     "function isFarm(){var h=location.href||'';"
+    "if(/rdQllWtH2|inviteCode|helpPlant|wgu3f05|shared_pop/.test(h))return false;"
     "return h.indexOf('farm.uc.cn')>=0||h.indexOf('ucfarm')>=0||h.indexOf('NKFx5XAhx')>=0||h.indexOf('walfare')>=0"
     "||(h.indexOf('broccoli.uc.cn')>=0&&/ucfarm|routes\\/farm|farmbbzhong|\\/task/.test(h))"
     "||/[?&/]task|welfare|yuanbao|pig|hongbao|宝箱|福利/.test(h);}"
@@ -525,7 +528,12 @@ static NSString *UCInjectJS(void) {
     "if(r.right<0||r.bottom<0||r.left>W+4||r.top>H+4)continue;"
     "out.push({e:e,t:t,x:r.left+r.width/2,y:r.top+r.height/2});}return out;}"
     // v5.7：任务 key = 去数字后的文案 + 网格坐标，保证面板里每个按钮都是独立任务
+    // v6.0：碎片防护——去掉数字后没有中文动作词（看/领/逛/开/浏览/完成）的一律不认，
+    // 避免「今天」「第4天」「明天领肥料」「去完成」这种日历/按钮碎片被当成独立任务。
     "function tkey(c){var t=c.t.replace(/\\d+\\/\\d+/g,'').replace(/\\+\\d+/g,'').replace(/\\d{3,}/g,'').replace(/\\s+/g,'').slice(0,24);"
+    "if(!/[\\u4e00-\\u9fa5]/.test(t)||/^\\d+$/.test(t))return '';if(!/看|领|逛|开|浏览|完成|访|玩|视频|广告|肥料|元宝|红包/.test(t))return '';"
+    // v6.0b：签到日历/纯按钮碎片黑名单——这些词不含任务动作，v5.9 日志里它们占了 TASK pick 的一半。
+    "if(/明天领肥料|今天|昨天|已领|已领取|去完成|去访问|去查看|下次|每天|签到|连续|第[一二三四五六七八九十]天|最多|恭喜|邀请|助力|去看看|规则|历史记录|奖励明细/.test(t))return '';"
     "return t+'@'+Math.round(c.x/30)+','+Math.round(c.y/30);}"
     // v5.9：比较广告前后所有 x/y 进度，任一同分母的分子变大 = 任务真的前进了一格。
     // 页面切换导致 x/10 出现或消失不算（A 或 B 为空时返回 false）。
@@ -640,15 +648,20 @@ static NSString *UCInjectJS(void) {
     // v5.8：完成只认两个硬证据——页面自己发的 complete 请求成功、或进度数字真的变了。
     "if((window.__ucafCompleteN||0)>(window.__ucafCompleteSeen||0)){done=true;window.__ucafCompleteSeen=window.__ucafCompleteN;}"
     // v5.9：sig 变化只在「进度分子真的变大」时才算完成；页面切换导致 x/10 出现/消失不算。
-    "else if(window.__ucafAdSig&&window.__ucafProgGrow(window.__ucafAdSig,sig))done=true;"
+    // v6.0：移除 ProgGrow 判完成——不同任务的 x/y 混在同一 body，页面切换/广告落地页都会误判增长，
+    // v5.9 日志 ROUND 17 次但 COMPLETE confirmed=0、triggerTask=0 即铁证。完成只认页面自己发的 complete 200。
+    // "else if(window.__ucafAdSig&&window.__ucafProgGrow(window.__ucafAdSig,sig))done=true;"
     // v5.9：残忍离开后进度没涨 → 重进同一任务（用户机制：跳过→残忍离开→再进广告循环），
     // 不是换下一个任务。清掉该任务的冷却，让下一 tick 立刻重刷它，直到进度增长或到上限。
-    "if(!done&&window.__ucafAdClosed&&Date.now()-window.__ucafAdClosed>1500&&window.__ucafWatchStart){"
-    "var rk=window.__ucafCurKey;if(rk&&window.__ucafTried&&window.__ucafTried[rk]){window.__ucafTried[rk].t=0;window.__ucafTried[rk].n=0;}"
-    "window.__ucafPhase='idle';window.__ucafWatchStart=0;window.__ucafAdClosed=0;"
-    "P('AD CLOSED -> REENTER SAME '+String(rk||'').slice(0,20));return;}"
     "if(done){window.__ucafRound++;window.__ucafPhase='idle';window.__ucafAdClosed=0;window.__ucafAdSig='';window.__ucafWatchStart=0;"
     "P('ROUND '+window.__ucafRound+' DONE (task complete)');return;}}"
+    // v6.0：REENTER SAME 提到 watching 块之外，且不再要求 __ucafWatchStart。
+    // v5.9 里它在 watching 块内，假完成先把 phase 置 idle → 永远进不去（日志 REENTER SAME=0）。
+    // 原生点「跳过」推 __ucafAdClosed 后，无论 phase 是什么，都立刻重刷同一任务（用户机制：跳过→残忍离开→再进广告）。
+    "if(window.__ucafAdClosed&&Date.now()-window.__ucafAdClosed>1200&&window.__ucafCurKey){"
+    "var rk=window.__ucafCurKey;if(window.__ucafTried&&window.__ucafTried[rk]){window.__ucafTried[rk].t=0;window.__ucafTried[rk].n=0;}"
+    "window.__ucafPhase='idle';window.__ucafWatchStart=0;window.__ucafAdClosed=0;window.__ucafTaskLast=0;"
+    "P('AD CLOSED -> REENTER SAME '+String(rk||'').slice(0,20));return;}"
     // v4.4：页面就绪门控——进任务页先等 DOM 加载稳定，加载完成前不执行任何点击（含登录）。
     // 用户诉求：先进去等待加载，加载完成后再执行任务，而不是一进页面就一直弹登录。
     // 就绪条件：已登录证据>=2 且候选连续稳定>=2 次；或兜底等待>15 tick(30s)强制就绪。
@@ -671,7 +684,9 @@ static NSString *UCInjectJS(void) {
     "if(!guide&&t.length<=10&&match(t,GUIDE))guide=cs[i];"
     "else if(!claim&&t.length<=8&&match(t,CLAIM)){if(isFarm())claim=cs[i];}"
     "else if(!skip&&t.length<=12&&match(t,SKIP))skip=cs[i];"
-    "else if(isFarm()&&(match(t,AD)||/\\d+\\/\\d+/.test(t)||/\\+\\d{2,}/.test(t))){var k=tkey(cs[i]);if(k&&!seen[k]){seen[k]=1;ads.push({e:cs[i].e,t:t,k:k,x:cs[i].x,y:cs[i].y});}}}"
+    // v6.0：删掉 /\d+\/\d+/ 与 /\+\d{2,}/ 两个正则——它们把「+700」「1/10」「+500」「第4天」等
+    // 签到日历/数字碎片全变成任务候选（v5.9 日志 23 次 TASK pick 过半是碎片）。只认 match(t,AD) 完整任务行。
+    "else if(isFarm()&&match(t,AD)){var k=tkey(cs[i]);if(k&&!seen[k]){seen[k]=1;ads.push({e:cs[i].e,t:t,k:k,x:cs[i].x,y:cs[i].y});}}}"
     // v5.7：点页面自己的「不同意」关闭授权引导层（正常 UI 交互，不是隐藏 DOM）
     "if(guide&&_cool('guide:'+guide.t,6000)){window.__ucafGuideLast=Date.now();P('GUIDE CLOSE '+guide.t);doClick(guide.e,guide.t,'guide');return;}"
     "if(skip&&_cool('skip:'+skip.t,2500)){window.__ucafSkipLast=Date.now();doClick(skip.e,skip.t,'skip');return;}"
@@ -1984,7 +1999,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.9 (skip-abandon loop + reenter same task + no ad-overlay misclick) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v6.0 (task-line filter + hard-complete + reenter same task) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
