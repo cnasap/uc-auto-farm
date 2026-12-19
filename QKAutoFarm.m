@@ -516,7 +516,7 @@ static NSString *QKInjectJS(void) {
     @"if(cur&&cur.dayTimes&&cur.dayTimes.target>0){var last=A.adProg[t.id]||0;var pr=cur.dayTimes.progress||0;A.adCnt[t.id]=(A.adCnt[t.id]||0)+1;if(pr>last&&pr<cur.dayTimes.target&&A.adCnt[t.id]<15){A.adProg[t.id]=pr;A.todo.push(t);P('AD repeat id='+t.id+' '+String(t.name||'').slice(0,12)+' '+pr+'/'+cur.dayTimes.target+' (queued)');}else{A.adProg[t.id]=pr;P('AD stop id='+t.id+' pr='+pr+'/'+cur.dayTimes.target+' cnt='+(A.adCnt[t.id]||0));}}}\n"
     @"else if(res.code.indexOf('SIGN')>=0&&A.signVar<3){A.signVar++;lsSet('qkaf_utvar',String(A.signVar));P('SIGN_INVALID -> switch ut variant '+A.signVar+' (retry same task)');}\n"
     @"else{A.compFail++;A.tCur++;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:res.code});P('COMPLETE fail id='+t.id+' '+String(t.name||'').slice(0,14)+' code='+res.code+' '+short(res.raw));}});}\n"
-    @"function doAward(){if(A.cCur>=A.claim.length){P('AWARD finished ok='+A.claimOk+' fail='+A.claimFail+' round='+(A.cycle||0));var work=(A.compOk||0)+(A.claimOk||0);if((A.cycle||0)<10&&work>(A.lastWork||0)){A.lastWork=work;A.cycle=(A.cycle||0)+1;P('AWARD recheck cycle='+A.cycle+' -> home/water/tasklist refresh');nextPhase('home');return;}nextPhase('drawgift');return;}\n"
+    @"function doAward(){if(A.cCur>=A.claim.length){P('AWARD finished ok='+A.claimOk+' fail='+A.claimFail+' waterRound='+(A.cycle||0)+' taskRound='+(A.rounds||0));var g2=(A.farmGain||0);var lg=A.lastGain||0;var work=(A.compOk||0)+(A.claimOk||0);if((A.cycle||0)<12&&g2>lg){A.lastGain=g2;A.cycle=(A.cycle||0)+1;P('AWARD got fert +'+(g2-lg)+' total='+g2+' -> back to water round='+A.cycle);nextPhase('home');return;}if((A.rounds||0)<12&&work>(A.lastWork||0)){A.lastWork=work;A.rounds=(A.rounds||0)+1;P('AWARD refresh tasklist round='+A.rounds+' (no new fert)');nextPhase('tasklist');return;}P('AWARD stop loop: no more fert to claim');nextPhase('drawgift');return;}\n"
     @"if(Date.now()-A.last<1800+Math.random()*1500){return;}\n"
     @"var t=A.claim[A.cCur];A.last=Date.now();A.busy=1;A.busyAt=Date.now();\n"
     @"trig(t,'award').then(function(res){A.busy=0;var j=res.j;\n"
@@ -556,7 +556,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafUI=function(){try{\n"
     @"if(isCoin()){\n"
     @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'[关]':'[开]');\n"
-    @"var cs='夸克金币 v5.0 '+en+'\\n';\n"
+    @"var cs='夸克金币 v5.1 '+en+'\\n';\n"
     @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
     @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
     @"if(C.boot){cs+='开始: '+new Date(C.start).toTimeString().slice(0,8)+'\\n';}\n"
@@ -574,7 +574,7 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"if(!isFarm()){return '';}\n"
     @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
-    @"var s='夸克农场 v5.0 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
+    @"var s='夸克农场 v5.1 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
     @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
     @"s+='剩余施肥次数: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
     @"s+='本轮施肥成功: '+A.waterOk+' 次  已领肥料: '+(A.farmGain||0)+'\\n';\n"
@@ -605,7 +605,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('QKAutoFarm v5.0 JS installed');\n"
+    @"P('QKAutoFarm v5.1 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -673,7 +673,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v5.0 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v5.1 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
