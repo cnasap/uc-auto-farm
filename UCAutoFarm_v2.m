@@ -89,7 +89,10 @@ static BOOL UCWebViewVisible(WKWebView *wv) {
     if (!win || win.hidden || win.alpha < 0.01) return NO;
     CGRect r = [wv convertRect:wv.bounds toView:win];   // 过滤零尺寸 / 屏外预加载 webview
     if (r.size.width < 100 || r.size.height < 100) return NO;
-    return CGRectIntersectsRect(r, win.bounds);
+    CGRect b = win.bounds;   // 手写相交判断，避免链接 CoreGraphics（iOS14 依赖越少越好）
+    CGFloat rx1 = r.origin.x + r.size.width, ry1 = r.origin.y + r.size.height;
+    CGFloat bx1 = b.origin.x + b.size.width,  by1 = b.origin.y + b.size.height;
+    return rx1 > b.origin.x && r.origin.x < bx1 && ry1 > b.origin.y && r.origin.y < by1;
 }
 
 // 强域：农场/元宝任务页本身——看到即激活场景
