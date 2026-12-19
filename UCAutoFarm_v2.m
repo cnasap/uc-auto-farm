@@ -19,6 +19,16 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v5.8（2026-12-19）：【真实完成判定】v5.7 日志实证：45 次 TASK pick / 34 个不同 key，
+ *   广告确实起来了（跳过19/残忍离开18/×18 次），页面发出 1 次 `POST /task/triggerTask type=complete`
+ *   且 `看广告领奖 0/10 -> 1/10`；但 `ROUND DONE` 42 次里绝大多数是原生跳过时间戳误判的假完成
+ *   （`ucNotifyNativeSkip` 一点「残忍离开」就推 __ucafNativeSkip，JS 直接判完成）。
+ *   另有 13 次「暂无广告填充，请先做其它任务」。本版：
+ *   ① 完成只认「页面自己发的 triggerTask complete 成功」或「进度数字 sig 变化」，不再认跳过时间戳；
+ *   ② 原生跳过改推 __ucafAdClosed，仅把 watching 拉回 idle 继续轮换，不虚报 ROUND；
+ *   ③ 倒计时跳过按钮（9s|跳过…）只在最后 1 秒或「已获得奖励」时点，避免放弃奖励；
+ *   ④ 检测到无广告填充立刻标记当前任务冷却并切下一个；
+ *   ⑤ tkey 网格 20→30 合并同一按钮的父子文本碎片；dump 加 COMP 完成计数。
  * v5.7（2026-12-19）：【全量广告/视频任务轮换】v5.6 日志实证：/task/queryTaskList 返回 78 个任务
  *   （states=0:75,7:1,8:2），但 cands() 的 class 选择器在「看广告领奖」面板里只剩 5 项，
  *   状态机 10 秒超时后反复点同样 2 个（+700 看视频 (5/10) / 500 看广告领奖），
@@ -516,7 +526,7 @@ static NSString *UCInjectJS(void) {
     "out.push({e:e,t:t,x:r.left+r.width/2,y:r.top+r.height/2});}return out;}"
     // v5.7：任务 key = 去数字后的文案 + 网格坐标，保证面板里每个按钮都是独立任务
     "function tkey(c){var t=c.t.replace(/\\d+\\/\\d+/g,'').replace(/\\+\\d+/g,'').replace(/\\d{3,}/g,'').replace(/\\s+/g,'').slice(0,24);"
-    "return t+'@'+Math.round(c.x/20)+','+Math.round(c.y/20);}"
+    "return t+'@'+Math.round(c.x/30)+','+Math.round(c.y/30);}"
     // v5.7b：常驻但点不掉的按钮（授权层/×/领取）不能一直占着 tick，点 3 次后冷却 60 秒
     "function _cool(k,ms){if(!window.__ucafAct)window.__ucafAct={};var r=window.__ucafAct[k]||{t:0,n:0};var now=Date.now();"
     "if(now-r.t>120000)r.n=0;if(r.n>=3&&now-r.t<60000)return 0;if(now-r.t<ms)return 0;"
@@ -604,7 +614,7 @@ static NSString *UCInjectJS(void) {
     "if(window.__ucafPhase==='watching'&&window.__ucafWatchStart&&Date.now()-window.__ucafWatchStart>14000){"
     "var _fk=window.__ucafCurKey||'';if(_fk&&window.__ucafTried&&window.__ucafTried[_fk])window.__ucafTried[_fk].n=Math.max(2,window.__ucafTried[_fk].n);"
     "P('WATCH TIMEOUT (native tick) -> idle'+(_fk?' key='+_fk.slice(0,20):''));window.__ucafPhase='idle';window.__ucafWatchStart=0;"
-    "window.__ucafNativeSkip=0;window.__ucafAdSig='';}"
+    "window.__ucafAdClosed=0;window.__ucafAdSig='';}"
     "if(window.__ucafTickN%5===0){P('TICK n='+window.__ucafTickN+' phase='+window.__ucafPhase+' cand='+cs.length+' tried='+(window.__ucafTaskTriedCount||0)+' en='+window.__ucafEnabled+' sc='+window.__ucafScene);}"
     "if(document.body&&/没有更多|没有更多的视频|明日再来|已领完|已做完/.test(document.body.innerText||''))window.__ucafNoMore=1;"
     // v5.7：H5 广告面板里的 <video> 自动高倍速播放（只加速不 seek，避免广告 SDK 不认完成）
@@ -615,12 +625,21 @@ static NSString *UCInjectJS(void) {
     // 于是 phase 永远停在 watching，30 秒才超时，且轮转器把 watching 当进展→永不切页。
     "var body=document.body?(document.body.innerText||''):'';"
     "var sig=(body.match(/\\d+\\/\\d+/g)||[]).join(',');"
+    // v5.8：广告无填充（日志 13 次「暂无广告填充，请先做其它任务」）→ 立刻冷却当前任务并换下一个，
+    // 不再耗 14 秒 watching 超时。
+    "if(window.__ucafPhase==='watching'&&/暂无广告填充|暂无广告|广告加载失败|没有更多广告|请稍后再试/.test(body)){"
+    "if(window.__ucafCurKey&&window.__ucafTried&&window.__ucafTried[window.__ucafCurKey])window.__ucafTried[window.__ucafCurKey].n=Math.max(2,window.__ucafTried[window.__ucafCurKey].n);"
+    "window.__ucafPhase='idle';window.__ucafWatchStart=0;P('AD NO FILL -> switch task');}"
     "if(window.__ucafPhase==='watching'&&isFarm()){"
     "var done=false;"
-    "if(window.__ucafNativeSkip&&Date.now()-window.__ucafNativeSkip>2000)done=true;"
+    // v5.8：完成只认两个硬证据——页面自己发的 complete 请求成功、或进度数字真的变了。
+    "if((window.__ucafCompleteN||0)>(window.__ucafCompleteSeen||0)){done=true;window.__ucafCompleteSeen=window.__ucafCompleteN;}"
     "else if(window.__ucafAdSig&&sig&&sig!==window.__ucafAdSig)done=true;"
-    "if(done){window.__ucafRound++;window.__ucafPhase='idle';window.__ucafNativeSkip=0;window.__ucafAdSig='';window.__ucafWatchStart=0;"
-    "P('ROUND '+window.__ucafRound+' DONE (ad returned)');return;}}"
+    // 广告关了但没完成 → 只回 idle 继续轮换，绝不虚报 ROUND DONE
+    "if(!done&&window.__ucafAdClosed&&Date.now()-window.__ucafAdClosed>2000&&window.__ucafWatchStart&&Date.now()-window.__ucafWatchStart>8000){"
+    "window.__ucafPhase='idle';window.__ucafWatchStart=0;P('AD CLOSED (no complete) -> idle');return;}"
+    "if(done){window.__ucafRound++;window.__ucafPhase='idle';window.__ucafAdClosed=0;window.__ucafAdSig='';window.__ucafWatchStart=0;"
+    "P('ROUND '+window.__ucafRound+' DONE (task complete)');return;}}"
     // v4.4：页面就绪门控——进任务页先等 DOM 加载稳定，加载完成前不执行任何点击（含登录）。
     // 用户诉求：先进去等待加载，加载完成后再执行任务，而不是一进页面就一直弹登录。
     // 就绪条件：已登录证据>=2 且候选连续稳定>=2 次；或兜底等待>15 tick(30s)强制就绪。
@@ -658,7 +677,7 @@ static NSString *UCInjectJS(void) {
     "if(!best){window.__ucafTaskLast=now-1500;if(window.__ucafTickN%5===0)P('TASK all cooling n='+ads.length);}"
     "else{var rec2=window.__ucafTried[best.k]||{t:0,n:0};window.__ucafTried[best.k]={t:now,n:rec2.n+1};"
     "window.__ucafTaskTriedCount=Object.keys(window.__ucafTried).length;window.__ucafTaskLast=now;window.__ucafCurKey=best.k;"
-    "window.__ucafPhase='watching';window.__ucafNativeSkip=0;window.__ucafWatchStart=now;"
+    "window.__ucafPhase='watching';window.__ucafAdClosed=0;window.__ucafWatchStart=now;"
     "window.__ucafAdSig=(body.match(/\\d+\\/\\d+/g)||[]).join(',');"
     "P('TASK pick '+best.t.slice(0,30)+' key='+best.k+' tried='+window.__ucafTaskTriedCount+'/'+ads.length);"
     "doClick(best.e,best.t,'ad');return;}}"
@@ -686,7 +705,7 @@ static NSString *UCInjectJS(void) {
     "window.__ucafDump=function(){if(!isFarm()&&!isHome())return '';"
     // v4.8：首页 dump 每 10 tick 才出一次（v4.7 因 TICKN 每 tick 变化，去重失效、每 2 秒刷一屏）
     "if(isHome()&&(window.__ucafTickN||0)%10!==0)return '';"
-    "var cs=cands();var a=['HOME='+(isHome()?1:0),'URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cs.length,'TRIED='+(window.__ucafTaskTriedCount||0),'CURKEY='+String(window.__ucafCurKey||'').slice(0,20)];"
+    "var cs=cands();var a=['HOME='+(isHome()?1:0),'URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cs.length,'TRIED='+(window.__ucafTaskTriedCount||0),'COMP='+(window.__ucafCompleteN||0),'CURKEY='+String(window.__ucafCurKey||'').slice(0,20)];"
     "for(var i=0;i<cs.length&&i<200;i++)a.push((isHome()?'H['+i+']':'EL['+i+']')+'='+cs[i].t);return a.join('\\n');};"
     // ===== v5.0：AntForestPort 式「API 直调」模块 =====
     // 思路：不依赖合成点击，直接用页面同源 fetch 调 farm.uc.cn 接口（kps 取自页面 URL 的 kps_wg）。
@@ -759,7 +778,10 @@ static NSString *UCInjectJS(void) {
     "XMLHttpRequest.prototype.send=function(b){try{var u=this.__u||'';var hit=(u.indexOf('farm.uc.cn')>=0||u.indexOf('triggerTask')>=0);"
     "if(hit){if(window.__ucafNetN===undefined)window.__ucafNetN=0;var path=u.replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];"
     "if(window.__ucafNetN<100){window.__ucafNetN++;P('NET xhr '+this.__m+' '+path+' body='+String(b||'').slice(0,260));}"
-    "var _x=this;_x.addEventListener('load',function(){if(window.__ucafNetN<100){window.__ucafNetN++;var tt='';try{tt=String(_x.responseText||'').slice(0,200);}catch(e){}P('NET xhr <- '+path+' '+_x.status+' '+tt);}});}}catch(e){}"
+    "var _x=this;_x.addEventListener('load',function(){if(window.__ucafNetN<100){window.__ucafNetN++;var tt='';try{tt=String(_x.responseText||'').slice(0,200);}catch(e){}P('NET xhr <- '+path+' '+_x.status+' '+tt);"
+    "try{if(path.indexOf('triggerTask')>=0&&String(b||'').indexOf('\\\"type\\\":\\\"complete\\\"')>=0&&_x.status===200"
+    "&&tt.indexOf('\\\"success\\\":false')<0){window.__ucafCompleteN=(window.__ucafCompleteN||0)+1;P('TASK COMPLETE confirmed n='+window.__ucafCompleteN);}}catch(_cc){}"
+    "}});}}catch(e){}"
     "return _send.apply(this,arguments);};"
     "if(window.fetch){var _f=window.fetch;window.fetch=function(u,o){try{var us=String((u&&u.url)||u||'');"
     "if(us.indexOf('farm.uc.cn')>=0||us.indexOf('triggerTask')>=0){if(window.__ucafNetN===undefined)window.__ucafNetN=0;var p2=us.replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];"
@@ -771,7 +793,7 @@ static NSString *UCInjectJS(void) {
     "try{var _wk=[];for(var _k in window){try{if(/uc|web|bridge|jsb|sign|windvane|prompt|ali|sg|security|message/i.test(_k)&&_k.indexOf('__ucaf')<0)_wk.push(_k);}catch(e){}}"
     "P('WINKEYS '+_wk.join(',').slice(0,500));}catch(e){}"
     "try{if(window.webkit&&window.webkit.messageHandlers){try{P('MSGHANDLERS '+Object.keys(window.webkit.messageHandlers).join(','));}catch(e){P('mhErr '+e);}}}catch(e){}"
-    "P('INSTALLED v5.7 '+location.href);"
+    "P('INSTALLED v5.8 '+location.href);"
     "})();";
 }
 
@@ -811,13 +833,13 @@ static NSString *ucNativeLabelText(UIView *v) {
 // v3.4：时间戳同时保存在原生侧，每次 pump 重新推给页面，避免广告页切换导致 JS 上下文重置丢标记。
 static NSTimeInterval ucLastNativeSkipAt = 0;
 static void ucNotifyNativeSkip(NSString *txt) {
-    if ([txt rangeOfString:@"跳过"].location == NSNotFound &&
-        [txt rangeOfString:@"残忍离开"].location == NSNotFound) return;
+    // v5.8：「残忍离开」是放弃奖励确认，不能当成「广告看完返回」；只认「跳过」类按钮。
+    if ([txt rangeOfString:@"跳过"].location == NSNotFound) return;
     ucLastNativeSkipAt = [NSDate date].timeIntervalSince1970;
     for (WKWebView *wv in [allWebViews allObjects]) {
-        [wv evaluateJavaScript:@"window.__ucafNativeSkip=Date.now();" completionHandler:nil];
+        [wv evaluateJavaScript:@"window.__ucafAdClosed=Date.now();" completionHandler:nil];
     }
-    UCLog(@"NATIVE SKIP notified to JS");
+    UCLog(@"NATIVE AD CLOSED notified to JS");
 }
 // v4.8：逐项 KVC，避免单个不合规 key 抛异常就中断整个合成触摸。
 // 日志实证：`[<UIEvent ...> setValue:forUndefinedKey:]: not key value coding-compliant for _type`
@@ -1240,6 +1262,17 @@ static BOOL ucScanNative(UIView *v, NSString *txt) {
     NSString *t = ucNativeLabelText(v);
     if (t.length >= 1 && t.length <= 20) {   // v3.5：放宽到 1 字，才能命中「×/✕/✖」
         NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        // v5.8：倒计时跳过（"9s | 跳过"…）只在最后 1 秒点，提前跳过 = 放弃奖励。
+        // 必须在 kw 循环之前判断——否则 trim 里的「跳过」会被裸关键词命中而绕过倒计时。
+        // 日志实证 18 次「残忍离开」只换来 1 次 complete，多数轮次毁在提前跳过上。
+        static NSRegularExpression *ucCdRe = nil;
+        if (!ucCdRe) ucCdRe = [NSRegularExpression regularExpressionWithPattern:@"([0-9]{1,2})s?\\s*[|]\\s*跳过"
+                                                                             options:0 error:nil];
+        NSTextCheckingResult *cm = [ucCdRe firstMatchInString:trim options:0 range:NSMakeRange(0, trim.length)];
+        if (cm && cm.numberOfRanges > 1) {
+            NSInteger sec = [[trim substringWithRange:[cm rangeAtIndex:1]] integerValue];
+            if (sec > 1) return NO;   // 父级 for(sub) 会继续遍历其它控件，等倒计时走完
+        }
         for (NSString *kw in UCNativeKeywords()) {
             if ([trim isEqualToString:kw] || [trim rangeOfString:kw].location != NSNotFound) {
                 NSString *ckey = trim;   // 用完整文本做冷却 key（「54s|跳过」与「跳过」互不屏蔽）
@@ -1393,13 +1426,13 @@ static void ucPumpWebViewsOnce(void) {
         [wv evaluateJavaScript:@"window.__ucafInstalled?1:0" completionHandler:^(id r, NSError *e) {
             if (![r boolValue]) { [wv evaluateJavaScript:UCInjectJS() completionHandler:nil]; UCLog(@"fallback inject JS"); }
         }];
-        // 开关 + 场景状态 + 原生跳过时间戳同步给页面 JS（每次 tick 都推，页面跳转新建 JS 上下文也能立刻纠正）
-        long long skipMs = (long long)(ucLastNativeSkipAt * 1000.0);
+        // v5.8：不再每 2 秒推旧的 adClosed 时间戳（会把刚点开的广告误判成「已关闭」而打断观看）；
+        // __ucafAdClosed 只在原生真正点到「跳过」时由 ucNotifyNativeSkip 推 Date.now()。
         // v3.9 关键修复：UC 会冻结农场页 WKWebView 的 JS setInterval（v3.8 日志 TICKN 恒 1，
         // 但另一个 qhtmlext webview 的 tick 在跑 cand=16），所以页面自己的 timer 点不了任务。
         // 这里由不受冻结的主线程 NSTimer 每 2s 主动调用 window.__ucafTick() 驱动状态机。
-        NSString *gate = [NSString stringWithFormat:@"window.__ucafEnabled=%d;window.__ucafScene=%d;window.__ucafNativeSkip=%lld;try{if(window.__ucafTick)window.__ucafTick();}catch(e){}",
-                          ucafEnabled ? 1 : 0, ucSceneActive ? 1 : 0, skipMs];
+        NSString *gate = [NSString stringWithFormat:@"window.__ucafEnabled=%d;window.__ucafScene=%d;try{if(window.__ucafTick)window.__ucafTick();}catch(e){}",
+                          ucafEnabled ? 1 : 0, ucSceneActive ? 1 : 0];
         [wv evaluateJavaScript:gate completionHandler:nil];
         // v2.9：读完即清空，避免同一条 CLICK 每 2 秒重复打一遍（之前日志刷屏 203 次其实是重复输出）
         [wv evaluateJavaScript:@"(function(){var l=window.__ucafLog&&window.__ucafLog.length?window.__ucafLog.join('\\n'):'';window.__ucafLog=[];return l;})()" completionHandler:^(id result, NSError *err) {
@@ -1922,7 +1955,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.7 (full DOM candidates + all-task rotation + guide close) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.8 (real complete detection + no-fill switch + skip countdown) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
