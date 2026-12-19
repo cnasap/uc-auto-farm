@@ -4,10 +4,20 @@
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <dlfcn.h>
+#import <mach/mach_time.h>
+#import <unistd.h>
 
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v5.2（2026-12-19）：【IOKit 系统级真触摸，最终方案】v5.1 日志 `system _touchesEvent has 0 touches`
+ *   ——自建 UIEvent 与系统 _touchesEvent 在 iOS14 上 allTouches 恒为 0，UIKit 合成事件此路彻底不通；
+ *   `CTRL ACTIONS fired` 说明 target-action 调了也不切页（UC 自定义 tab 只认 isTrusted=true 的真触摸）。
+ *   改用 IOKit 系统级触摸注入（依据 Ryu0118/TouchSimulator-iOS14，iOS14 实测可用）：
+ *   dlsym 加载 IOHIDEvent* 系列符号（免私有头），父事件 Hand + 子事件 Finger，坐标归一化 0~1，
+ *   BKSHIDEventSetDigitizerInfo 路由 keyWindow contextId + _enqueueHIDEvent: + DispatchEvent，
+ *   senderID=0xDEFACEDBEEFFECE5。ucSyntheticTapOn / ucSyntheticTapAtWindowPoint 优先用它。
  * v5.1（2026-12-19）：【系统 event 构造真触摸】v5.0 日志 `NATIVE EVENT build FAILED: allTouches=0`——
  *   `[UIEvent new]` 自建事件在 iOS14 即使用私有 _setTouches: + object_setIvar 仍写不进 touches；
  *   且 `NATIVE CTRL ACTIONS fired` 说明 target-action 被调用了却仍不切页。改用系统维护的
@@ -697,6 +707,150 @@ static void ucNotifyNativeSkip(NSString *txt) {
 // ——iOS14 的 UIEvent 没有 _type ivar，旧代码整体 @try 里第一句就抛，后面的 _touches/_window
 // 全部没执行，ucSyntheticTapOn / ucSyntheticTapAtWindowPoint 从未真正投递过任何触摸。
 // UIEventTypeTouches == 0，UIEvent 默认 type 就是 0，故该 key 失败也不影响。
+// ============ v5.2：IOKit 系统级真触摸（isTrusted=true，UC 自定义 tab 只认这个）============
+// v5.0/v5.1 日志铁证：UIKit 层合成事件（自建 UIEvent / 系统 _touchesEvent）在 iOS14 上
+// allTouches 恒为 0，target-action 直接调也不切页 → 必须走 IOKit 系统级触摸注入。
+// 依据 Ryu0118/TouchSimulator-iOS14（iOS14 实测可用），用 dlsym 动态加载，无需私有头文件。
+typedef CFTypeRef UCHIDEventRef;
+typedef CFTypeRef UCHIDClientRef;
+typedef uint32_t UCHIDEventField;
+typedef uint32_t UCHIDDigitizerEventMask;
+typedef uint32_t UCHIDDigitizerTransducerType;
+typedef uint32_t UCIOOptionBits;
+#if __LP64__
+typedef double UCHIDFloat;
+#else
+typedef float UCHIDFloat;
+#endif
+
+#define UC_kIOHIDDigitizerTransducerTypeHand 0x23u
+#define UC_kIOHIDDigitizerTransducerTypeFinger 0x22u
+#define UC_kIOHIDDigitizerEventRange 0x00000001u
+#define UC_kIOHIDDigitizerEventTouch 0x00000002u
+#define UC_kIOHIDDigitizerEventPosition 0x00000004u
+#define UC_kIOHIDEventTypeDigitizer 11
+// IOHIDEventFieldBase(type) = type << 16；digitizer 字段偏移见 IOHIDEventTypes.h
+#define UC_FLD(n) ((UC_kIOHIDEventTypeDigitizer << 16) + (n))
+#define UC_kTiltX           UC_FLD(13)
+#define UC_kTiltY           UC_FLD(14)
+#define UC_kAltitude        UC_FLD(15)
+#define UC_kMajorRadius     UC_FLD(20)
+#define UC_kMinorRadius     UC_FLD(21)
+#define UC_kIsDisplayInteg  UC_FLD(25)
+#define UC_kIsBuiltIn       (0u << 16) + 4u
+#define UC_kDigitizerSenderID 0xDEFACEDBEEFFECE5ULL
+
+// 函数指针类型（iOS14 真机 arm64，IOHIDFloat=double）
+typedef UCHIDEventRef (*UC_CreateDigitizerEvent)(CFAllocatorRef, uint64_t, UCHIDDigitizerTransducerType,
+    uint32_t, uint32_t, uint32_t, uint32_t, UCHIDFloat, UCHIDFloat, UCHIDFloat, UCHIDFloat, UCHIDFloat,
+    Boolean, Boolean, UCIOOptionBits);
+typedef UCHIDEventRef (*UC_CreateFingerEvent)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t,
+    UCHIDFloat, UCHIDFloat, UCHIDFloat, UCHIDFloat, UCHIDFloat, Boolean, Boolean, UCIOOptionBits);
+typedef void (*UC_AppendEvent)(UCHIDEventRef, UCHIDEventRef);
+typedef void (*UC_SetInt)(UCHIDEventRef, UCHIDEventField, int);
+typedef void (*UC_SetFloat)(UCHIDEventRef, UCHIDEventField, UCHIDFloat);
+typedef void (*UC_SetSenderID)(UCHIDEventRef, uint64_t);
+typedef UCHIDClientRef (*UC_ClientCreate)(CFAllocatorRef);
+typedef void (*UC_DispatchEvent)(UCHIDClientRef, UCHIDEventRef);
+typedef void (*UC_BKSHIDSetDigitizerInfo)(UCHIDEventRef, uint32_t, uint8_t, uint8_t, CFStringRef, CFTimeInterval, float);
+
+// 单次 IOKit 触摸：type 1=DOWN 2=UP；x/y 为归一化 0~1 坐标。返回值表示是否成功派发。
+static BOOL ucIOKitTouch(int type, CGFloat nx, CGFloat ny) {
+    static void *io = NULL, *bks = NULL;
+    static UC_CreateDigitizerEvent fCreate = NULL;
+    static UC_CreateFingerEvent fFinger = NULL;
+    static UC_AppendEvent fAppend = NULL;
+    static UC_SetInt fSetInt = NULL;
+    static UC_SetFloat fSetFloat = NULL;
+    static UC_SetSenderID fSetSender = NULL;
+    static UC_ClientCreate fClientCreate = NULL;
+    static UC_DispatchEvent fDispatch = NULL;
+    static UC_BKSHIDSetDigitizerInfo fDigitizerInfo = NULL;
+    static UCHIDClientRef client = NULL;
+    static BOOL loaded = NO;
+    if (!loaded) {
+        io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        if (!io) io = dlopen("/usr/lib/libIOKit.dylib", RTLD_NOW);
+        if (io) {
+            fCreate       = (UC_CreateDigitizerEvent)dlsym(io, "IOHIDEventCreateDigitizerEvent");
+            fFinger       = (UC_CreateFingerEvent)dlsym(io, "IOHIDEventCreateDigitizerFingerEvent");
+            fAppend       = (UC_AppendEvent)dlsym(io, "IOHIDEventAppendEvent");
+            fSetInt       = (UC_SetInt)dlsym(io, "IOHIDEventSetIntegerValue");
+            fSetFloat     = (UC_SetFloat)dlsym(io, "IOHIDEventSetFloatValue");
+            fSetSender    = (UC_SetSenderID)dlsym(io, "IOHIDEventSetSenderID");
+            fClientCreate = (UC_ClientCreate)dlsym(io, "IOHIDEventSystemClientCreate");
+            fDispatch     = (UC_DispatchEvent)dlsym(io, "IOHIDEventSystemClientDispatchEvent");
+        }
+        bks = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_NOW);
+        if (bks) fDigitizerInfo = (UC_BKSHIDSetDigitizerInfo)dlsym(bks, "BKSHIDEventSetDigitizerInfo");
+        loaded = YES;
+        static BOOL logged = NO;
+        if (!logged) {
+            logged = YES;
+            UCLog([NSString stringWithFormat:@"IOKIT dlopen io=%d bks=%d syms=%d/%d/%d/%d/%d/%d/%d/%d info=%d",
+                   io!=NULL, bks!=NULL, fCreate!=NULL, fFinger!=NULL, fAppend!=NULL, fSetInt!=NULL,
+                   fSetFloat!=NULL, fSetSender!=NULL, fClientCreate!=NULL, fDispatch!=NULL, fDigitizerInfo!=NULL]);
+        }
+    }
+    if (!fCreate || !fFinger || !fAppend || !fClientCreate || !fDispatch) return NO;
+    if (!client) client = fClientCreate(kCFAllocatorDefault);
+
+    // 父事件（Hand），每次触摸新建；系统 touch 事件复用这个结构
+    UCHIDEventRef parent = fCreate(kCFAllocatorDefault, mach_absolute_time(),
+        UC_kIOHIDDigitizerTransducerTypeHand, 0, 0, UC_kIOHIDDigitizerEventTouch, 0,
+        0, 0, 0, 0, 0, 0, 1, 0);
+    if (!parent) return NO;
+    if (fSetInt) fSetInt(parent, UC_kIsDisplayInteg, 1);
+
+    uint32_t isTouch = (type == 2) ? 0 : 1;   // UP=0, DOWN=1
+    uint32_t mask = UC_kIOHIDDigitizerEventTouch | UC_kIOHIDDigitizerEventRange;  // 0x3
+    UCHIDEventRef child = fFinger(kCFAllocatorDefault, mach_absolute_time(),
+        1, 3, mask, (UCHIDFloat)nx, (UCHIDFloat)ny, 0.0, 0.0, 0.0, isTouch, isTouch, 0);
+    if (!child) { CFRelease(parent); return NO; }
+    if (fSetFloat) { fSetFloat(child, UC_kMajorRadius, 0.04); fSetFloat(child, UC_kMinorRadius, 0.04); }
+    fAppend(parent, child);
+    CFRelease(child);
+
+    // Ryu0118 已验证写法：TiltX 塞 Hand 类型值、TiltY=1、Altitude=1
+    if (fSetInt) {
+        fSetInt(parent, UC_kTiltX, UC_kIOHIDDigitizerTransducerTypeHand);
+        fSetInt(parent, UC_kTiltY, 1);
+        fSetInt(parent, UC_kAltitude, 1);
+    }
+
+    // 路由到 keyWindow contextId（App 内具体窗口收到）
+    UIWindow *kw = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) if (w.isKeyWindow) { kw = w; break; }
+    if (kw && fDigitizerInfo) {
+        unsigned cid = 0;
+        @try { cid = ((unsigned (*)(id, SEL))objc_msgSend)(kw, @selector(_contextId)); } @catch (NSException *e) {}
+        fDigitizerInfo(parent, (uint32_t)cid, 0, 0, NULL, 0, 0);
+    }
+    if ([UIApplication sharedApplication] respondsToSelector:@selector(_enqueueHIDEvent:)]) {
+        @try { ((void (*)(id, SEL, id))objc_msgSend)([UIApplication sharedApplication], @selector(_enqueueHIDEvent:), parent); }
+        @catch (NSException *e) {}
+    }
+    if (fSetSender) fSetSender(parent, UC_kDigitizerSenderID);
+    fDispatch(client, parent);
+    CFRelease(parent);
+    return YES;
+}
+
+// 完整一次点击：DOWN → (短暂间隔) → UP，坐标从 window 点换算成屏幕归一化 0~1
+static BOOL ucIOKitTapAtPoint(CGPoint wp) {
+    CGRect sb = [UIScreen mainScreen].bounds;
+    if (sb.size.width <= 0 || sb.size.height <= 0) return NO;
+    CGFloat nx = wp.x / sb.size.width;
+    CGFloat ny = wp.y / sb.size.height;
+    if (nx < 0 || ny < 0 || nx > 1 || ny > 1) return NO;
+    BOOL down = ucIOKitTouch(1, nx, ny);
+    usleep(40000);   // 40ms 间隔，模拟真实按下时长
+    BOOL up = ucIOKitTouch(2, nx, ny);
+    static BOOL logged = NO;
+    if (!logged) { logged = YES; UCLog([NSString stringWithFormat:@"IOKIT tap down=%d up=%d at=(%.3f,%.3f)", down, up, nx, ny]); }
+    return down && up;
+}
+
 static void ucKVCSet(id obj, id val, NSString *key) {
     @try { [obj setValue:val forKey:key]; }
     @catch (NSException *e) {
@@ -832,6 +986,13 @@ static BOOL ucSyntheticTapOn(UIView *v) {
         if (wp.x < 0 || wp.y < 0 || wp.x > win.bounds.size.width || wp.y > win.bounds.size.height) return NO;
         // 走系统命中测试：hitTest 找到真正该响应的 view（手势/代理都在这一层），再 sendEvent 分发
         UIView *hit = [win hitTest:wp withEvent:nil] ?: v;
+        // v5.2：优先 IOKit 系统级真触摸（isTrusted=true）——UIKit 合成事件在 iOS14 全失效，
+        // 只有系统级触摸能让 UC 自定义 tab(UCToolBarNormalBusinessButton) 真正切页。
+        if (ucIOKitTapAtPoint(wp)) {
+            UCLog([NSString stringWithFormat:@"NATIVE SYNTH-TAP IOKIT hit=%@ at=(%.0f,%.0f)",
+                   NSStringFromClass([hit class]), wp.x, wp.y]);
+            return YES;
+        }
         NSNumber *ts = @([[NSDate date] timeIntervalSinceReferenceDate]);
         UITouch *t = [UITouch new];
         ucKVCSet(t, win, @"_window");
@@ -892,6 +1053,12 @@ static void ucSyntheticTapAtWindowPoint(CGPoint wp, NSString *tag) {
         double last = [ucLastNat[ckey] doubleValue];
         if (now - last < 4.0) return;                 // 同坐标 4 秒冷却，防连点
         ucLastNat[ckey] = @(now);
+        // v5.2：补点通道也走 IOKit 系统级真触摸（H5 合成事件 isTrusted=false 点不动）
+        if (ucIOKitTapAtPoint(wp)) {
+            UCLog([NSString stringWithFormat:@"NATIVE REALTAP IOKIT hit=%@ at=(%.0f,%.0f) tag=%@",
+                   NSStringFromClass([hit class]), wp.x, wp.y, tag ?: @""]);
+            return;
+        }
         NSNumber *ts = @([[NSDate date] timeIntervalSinceReferenceDate]);
         UITouch *t = [UITouch new];
         ucKVCSet(t, win, @"_window");
@@ -1609,7 +1776,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.1 (system _touchesEvent for real touch + target-action fallback) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.2 (IOKit system-level real touch isTrusted=true) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
