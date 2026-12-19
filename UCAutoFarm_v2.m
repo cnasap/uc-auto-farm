@@ -8,6 +8,14 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v5.0（2026-12-19）：【修复空事件根因】v4.9 日志三条 `NATIVE KVC unavailable UIEvent._type/_touches/_window`
+ *   铁证：iOS14 的 UIEvent 不支持 KVC 设这些 key，sendEvent 发出的是【空事件】(allTouches=0)，
+ *   UC tab 收不到任何触摸 → 每 26s 点「我的」但页面始终首页；且 real=1 是假成功(没抛异常就 return YES)，
+ *   挡住了真正可能有效的 ucTapControlActions。
+ *   ① 新增 ucSetIvarDeep(object_setIvar 沿继承链) + ucMakeTouchEvent：私有 _setTouches:/_setWindow: 优先，
+ *      ivar(_touches/_touchesListView/_window) 兜底，构造后验证 allTouches>0，为 0 返回 nil。
+ *   ② ucSyntheticTapOn/ucSyntheticTapAtWindowPoint 改用 ucMakeTouchEvent，事件构造失败绝不返回 YES。
+ *   ③ 点击链保持 real→ucTapControlActions→手势→a11y→sendActions，但 real 现在是真的了。
  * v4.9（2026-12-19）：【真实触摸上场 + 「我的」页状态机 + 通用入口发现】
  *   v4.8 日志：`NATIVE OPEN MINE TAB '我的' class=UCToolBarNormalBusinessButton ok=1 mode=0`
  *   每 16 秒出现一次，但 `NATIVE TEXTS [56]` 始终是首页频道标签、`WEBVIEW URLS` 始终
@@ -696,6 +704,47 @@ static void ucKVCSet(id obj, id val, NSString *key) {
         }
     }
 }
+
+// v5.0：iOS14 上 UIEvent 不支持 KVC 设 _touches/_window/_type（v4.9 日志三条 KVC unavailable 铁证），
+// 导致 sendEvent 发出的是【空事件】——UC tab 收不到任何触摸。改为直接写 ivar 绕过 KVC 合规检查。
+// 用 object_setIvar 需沿继承链找 ivar（class_getInstanceVariable 只查本类）。
+static BOOL ucSetIvarDeep(id obj, NSString *name, id val) {
+    Class cls = object_getClass(obj);
+    while (cls) {
+        Ivar iv = class_getInstanceVariable(cls, [name UTF8String]);
+        if (iv) { object_setIvar(obj, iv, val); return YES; }
+        cls = class_getSuperclass(cls);
+    }
+    return NO;
+}
+
+// v5.0：构造真正带 touches 的 UIEvent。返回 nil 表示失败（调用方必须放弃 real 判定，走 target-action 兜底）。
+static UIEvent *ucMakeTouchEvent(UITouch *touch, UIWindow *win) {
+    NSSet *touches = [NSSet setWithObject:touch];
+    UIEvent *ev = [UIEvent new];
+    if (!ev) return nil;
+    // 优先：私有 setter（iOS 上 UIEvent 有 _setTouches: / _setWindow:）
+    BOOL setT = NO;
+    if ([ev respondsToSelector:@selector(_setTouches:)]) {
+        @try { ((void (*)(id, SEL, id))objc_msgSend)(ev, @selector(_setTouches:), touches); setT = YES; }
+        @catch (NSException *e) {}
+    }
+    if ([ev respondsToSelector:@selector(_setWindow:)]) {
+        @try { ((void (*)(id, SEL, id))objc_msgSend)(ev, @selector(_setWindow:), win); } @catch (NSException *e) {}
+    }
+    // 兜底：直接写 ivar（KVC 不合规但 ivar 客观存在）
+    if (!setT || [[ev allTouches] count] == 0) ucSetIvarDeep(ev, @"_touches", touches);
+    if ([[ev allTouches] count] == 0) ucSetIvarDeep(ev, @"_touchesListView", touches);
+    ucSetIvarDeep(ev, @"_window", win);
+    // 严格验证：touches 为空就是空事件，绝不能当成功
+    NSUInteger n = [[ev allTouches] count];
+    if (n == 0) {
+        static BOOL warned = NO;
+        if (!warned) { warned = YES; UCLog(@"NATIVE EVENT build FAILED: allTouches=0 (empty event)"); }
+        return nil;
+    }
+    return ev;
+}
 // v4.9：遍历 UIControl 所有控制事件的所有 target-action 并逐个调用。
 // UC 自定义 tab 按钮 UCToolBarNormalBusinessButton 的 action 可能绑在 TouchDown/ValueChanged，
 // 只发 UIControlEventTouchUpInside 会「ok=1 但页面不切」（v4.8 日志实证）。
@@ -748,16 +797,15 @@ static BOOL ucSyntheticTapOn(UIView *v) {
         ucKVCSet(t, @(UITouchTypeDirect), @"_type");
         ucKVCSet(t, @(UITouchPhaseBegan), @"_phase");
         ucKVCSet(t, ts, @"_timestamp");
-        NSSet *touches = [NSSet setWithObject:t];
-        UIEvent *ev = [UIEvent new];
-        // v4.8：UIEvent 的 _type 不 KVC 合规，ucKVCSet 会安静跳过（UIEventTypeTouches=0 即默认值）。
-        ucKVCSet(ev, @(UIEventTypeTouches), @"_type");
-        ucKVCSet(ev, touches, @"_touches");
-        ucKVCSet(ev, win, @"_window");
+        // v5.0：用 object_setIvar 构造真正带 touches 的事件；n==0（空事件）直接返回 NO，
+        // 让调用方走 ucTapControlActions 兜底，不再用假 real=1 挡路。
+        UIEvent *ev = ucMakeTouchEvent(t, win);
+        if (!ev) return NO;
         [[UIApplication sharedApplication] sendEvent:ev];
         ucKVCSet(t, @(UITouchPhaseEnded), @"_phase");
         [[UIApplication sharedApplication] sendEvent:ev];
-        UCLog([NSString stringWithFormat:@"NATIVE SYNTH-TAP hit=%@ at=(%.0f,%.0f)", NSStringFromClass([hit class]), wp.x, wp.y]);
+        UCLog([NSString stringWithFormat:@"NATIVE SYNTH-TAP hit=%@ at=(%.0f,%.0f) touches=%lu",
+               NSStringFromClass([hit class]), wp.x, wp.y, (unsigned long)[[ev allTouches] count]]);
         return YES;
     } @catch (NSException *e) {
         UCLog([NSString stringWithFormat:@"NATIVE SYNTH-TAP err=%@", e.reason ?: @"?"]);
@@ -808,15 +856,16 @@ static void ucSyntheticTapAtWindowPoint(CGPoint wp, NSString *tag) {
         ucKVCSet(t, @(UITouchTypeDirect), @"_type");
         ucKVCSet(t, @(UITouchPhaseBegan), @"_phase");
         ucKVCSet(t, ts, @"_timestamp");
-        UIEvent *ev = [UIEvent new];
-        ucKVCSet(ev, @(UIEventTypeTouches), @"_type");   // v4.8：不合规则安静跳过，不中断
-        ucKVCSet(ev, [NSSet setWithObject:t], @"_touches");
-        ucKVCSet(ev, win, @"_window");
+        UIEvent *ev = ucMakeTouchEvent(t, win);
+        if (!ev) {
+            UCLog([NSString stringWithFormat:@"NATIVE REALTAP event-fail tag=%@", tag ?: @""]);
+            return;
+        }
         [[UIApplication sharedApplication] sendEvent:ev];
         ucKVCSet(t, @(UITouchPhaseEnded), @"_phase");
         [[UIApplication sharedApplication] sendEvent:ev];
-        UCLog([NSString stringWithFormat:@"NATIVE REALTAP hit=%@ at=(%.0f,%.0f) tag=%@",
-               NSStringFromClass([hit class]), wp.x, wp.y, tag ?: @""]);
+        UCLog([NSString stringWithFormat:@"NATIVE REALTAP hit=%@ at=(%.0f,%.0f) tag=%@ touches=%lu",
+               NSStringFromClass([hit class]), wp.x, wp.y, tag ?: @"", (unsigned long)[[ev allTouches] count]]);
     } @catch (NSException *e) {
         UCLog([NSString stringWithFormat:@"NATIVE REALTAP err=%@", e.reason ?: @"?"]);
     }
@@ -1514,7 +1563,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.0 (API direct: water / watering + task probe + net logger + react handler call) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.0 (fix empty UIEvent: object_setIvar touches + strict success + target-action fallback) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
