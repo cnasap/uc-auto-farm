@@ -19,6 +19,12 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v5.3（2026-12-19）：【动态任务页 URL 导航】UIKit 合成/直接调 action/IOKit 系统触摸三条自动点击路
+ *   全试过且失败（IOKit 符号与派发全成功但页面仍不切，根因：TrollStore 注入的普通 App 无
+ *   platform-application entitlement，系统丢弃注入事件）。用户要求改走 URL 导航。
+ *   新增 UCCurrentTaskURL：优先读 Documents/ucaf_url.txt（Filza 可随时改，无需重装），
+ *   其次剪贴板，最后内置完整 URL（base64）。ucAutoOpenTaskPage 不在任务页时把该 URL
+ *   loadRequest 到可见的 UC 主 webview（首页/about:blank），30s 冷却防反复。
  * v5.2（2026-12-19）：【IOKit 系统级真触摸，最终方案】v5.1 日志 `system _touchesEvent has 0 touches`
  *   ——自建 UIEvent 与系统 _touchesEvent 在 iOS14 上 allTouches 恒为 0，UIKit 合成事件此路彻底不通；
  *   `CTRL ACTIONS fired` 说明 target-action 调了也不切页（UC 自定义 tab 只认 isTrusted=true 的真触摸）。
@@ -130,6 +136,54 @@ static void UCLog(NSString *msg) {
     NSLog(@"[UCAutoFarm] %@", msg);
 }
 static void UCResetLog(void) { fclose(fopen([UCLogPath() UTF8String], "w")); }
+
+#pragma mark - v5.3：动态任务页 URL（文件 / 剪贴板 / 内置兜底）
+
+// v5.3：内置兜底 URL（用户提供的完整元宝任务页 URL，base64 存避免转义问题）
+static NSString *UCBuiltinTaskURL(void) {
+    static NSString *u = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *b64 = [    @"@"aHR0cHM6Ly9icm9jY29saS51Yy5jbi9hcHBzL05LRng1WEFoeC9yb3V0ZXMvd2FsZmFyZT93ZWJDb21wYXNzQXBwPXRydWUmY29tcGFzc19wYXJhbXM9bmFt"
+    @"@"ZTp1Y2xpdGV3ZWxmYXJlbmV3JnVjX3BhcmFtX3N0cj1kc2RuZnJwZmJpdmVzc2NwZ2ltaWJ0Ym1uaWpibGF1cHV0b2dwaW50bndrdHByY2htdGJkJmRzPWJU"
+    @"@"a3dCZWNBdlVYUkhnQS9nZHlBSGJIc0tmVXdtd3RNSUkrcVBWZHlvY2NEa2clM0QlM0QmZG49MTIwNDUwMzMwNDQxLTMyZDQ4ODNiJmZyPWlwaG9uZSZwZj00"
+    @"@"NCZiaT05OTcmdmU9MTkuMy4wLjMxMjEmc3M9NDE0eDczNiZtaT1pUGhvbmU5LDImYnQ9VUMmYm09V1dXJm5pPWJUa3dCUms4USt2UWxlcWRMdlo5SkdvanRN"
+    @"@"N21aMXJ5NjZRZGU1U0N0RXMwbncrbCZqYj0yJmxhPXpoLWNuJnVwPXM6aVA0LlglN0NmOmlwaG9uZSU3Q206aVBob25lJTdDYjphcHBsZSZ1dD1BQVRNZ0o3"
+    @"@"OWJxRTZCUloyOThCWUZoSDl2cTFBNEtWd2JwNUFMVG12OHJZakJnJTNEJTNEJm9nPUdSJnBpPTEyNDJ4MjIwOCZudD0yJm53PVdJRkkmcHI9VUNCcm93c2Vy"
+    @"@"Jm10PUpwUUJzMVZMUE0zN0hCS2lpVjZJbW1LSmE3M1Y5VElLJmJkPWFwcGxlJnBjPUFBU1p0ZzMwSjZjRVpHbDBtZUI5aGowRU12azJnQWFNTnpHTnBGdDUv"
+    @"@"MVdyMjJ4QTc4RmMyeC9ESlhBNUZtbHJIZHpmYnhNZnZpeFJNNUtHaWlJUEJ5SkQmdWNfYml6X3N0cj1TOmN1c3RvbSU3Q0M6ZnVsbF9zY3JlZW4lN0NPUFQ6"
+    @"@"SU1NRVJTSVZFQDEmc2lnbl93Zz1BQVN5M2dnTWJYVmZIYnRUd3hPSFVxRTZSSHVLYk52allieFlDSndoSHljeVlKUStpdHQvZWF3aUh0VS9mMXh1eld3JTNE"
+    @"@"Jmtwc193Zz1BQVRnVFlLQ04veXQxVG50cHpxcmxDaHh3MFVnS24weDBVakpIbnNYQWhEQnBLRkhEYVZzZFE4eFFqTFE4ZmxGQ0Z5YUlmUlBoanZVTkRIUkp6"
+    @"@"L2YxaTZ5TUdiSHhHajIvL1AwaTlKUHlVclhYUSUzRCUzRCZ2Y29kZT0xNzk3NjcyMDI4Mzc0JmVudHJ5PW1pbmd6aGFuc2hpeWFuJndmX2NvbnRhaW5lcj0x"];
+        NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+        u = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
+    });
+    return u;
+}
+// URL 文件位置：UC Documents/ucaf_url.txt（和日志同目录，Filza 可直接放/改）
+static NSString *UCURLFilePath(void) {
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return [doc stringByAppendingPathComponent:@"ucaf_url.txt"];
+}
+// 读取当前任务页 URL：优先文件（用户 Filza 放的最新 URL），其次剪贴板，最后内置兜底。
+// 每次调用都重新读文件（轻量），这样用户改文件后无需重装/重启即可生效。
+static NSString *UCCurrentTaskURL(void) {
+    // ① 文件
+    NSString *path = UCURLFilePath();
+    NSString *txt = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    if (txt) {
+        txt = [txt stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([txt hasPrefix:@"http://"] || [txt hasPrefix:@"https://"]) return txt;
+    }
+    // ② 剪贴板
+    NSString *pb = [UIPasteboard generalPasteboard].string;
+    if (pb) {
+        pb = [pb stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([pb hasPrefix:@"http://"] || [pb hasPrefix:@"https://"]) return pb;
+    }
+    // ③ 内置兜底
+    return UCBuiltinTaskURL();
+}
+
 
 #pragma mark - 配置（可在下方常量调整）
 
@@ -1663,6 +1717,8 @@ static NSInteger ucMinePageEvidence(void) {
     }
     return n;
 }
+static NSTimeInterval ucLastURLNav = 0;   // v5.3：URL 导航冷却
+
 static BOOL ucAutoOpenTaskPage(void) {
     if (!ucafEnabled || ucRotStopped) return NO;
     BOOL needResume = ucRotPaused;
@@ -1670,6 +1726,29 @@ static BOOL ucAutoOpenTaskPage(void) {
     if (ucAutoOpenAt == 0) ucAutoOpenAt = now + 4.0;   // 等首页渲染出快捷入口
     if (now < ucAutoOpenAt) return NO;
     if (now - ucLastHomeTap < 12.0) return NO;         // 点击冷却，留时间给 UC 开页
+
+    // v5.3：URL 导航为主路径——用户明确要求用提供的任务页 URL 直接进。
+    // 不在任务页时，取动态 URL（文件/剪贴板/内置）在可见的 UC 主 webview 上 loadRequest。
+    // 冷却 30 秒防止反复 loadRequest；成功后 ucTaskWebView 会命中，后续不再进这里。
+    if (ucTaskWebView(NULL) == nil && now - ucLastURLNav > 30.0) {
+        NSString *url = UCCurrentTaskURL();
+        if (url.length) {
+            for (WKWebView *wv in [allWebViews allObjects]) {
+                if (!UCWebViewVisible(wv)) continue;
+                NSString *cur = wv.URL.absoluteString ?: @"";
+                // 只替换首页/空白页，避免覆盖正在加载的其它业务页
+                if ([cur rangeOfString:@"homepage.ucweb.iphone"].location != NSNotFound ||
+                    [cur rangeOfString:@"about:blank"].location != NSNotFound) {
+                    [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:url]]];
+                    ucLastURLNav = now; ucLastProgress = now; ucLastHomeTap = now;
+                    if (needResume) { ucRotPaused = NO; }
+                    UCLog([NSString stringWithFormat:@"AUTO OPEN via URL (len=%lu) -> %@",
+                           (unsigned long)url.length, [url substringToIndex:MIN((NSUInteger)100, url.length)]]);
+                    return YES;
+                }
+            }
+        }
+    }
     // v4.9：先判是否已在「我的」页（控件树特征词 >=2），在则绝不点 tab，避免来回 toggle。
     NSInteger ev = ucMinePageEvidence();
     BOOL onMine = ev >= 2;
@@ -1784,7 +1863,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.2 (IOKit system-level real touch isTrusted=true) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.3 (dynamic task URL: file/clipboard/builtin -> loadRequest) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
