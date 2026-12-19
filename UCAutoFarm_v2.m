@@ -8,6 +8,14 @@
 #import <mach/mach_time.h>
 #import <unistd.h>
 
+// v5.2：IOKit 触摸路由所需的私有方法声明（避免 objc_msgSend 强转在新 SDK + ARC 下报错）
+@interface UIApplication (UCIOKitRoute)
+- (void)_enqueueHIDEvent:(id)event;
+@end
+@interface UIWindow (UCIOKitRoute)
+- (unsigned)_contextId;
+@end
+
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
@@ -821,14 +829,14 @@ static BOOL ucIOKitTouch(int type, CGFloat nx, CGFloat ny) {
     // 路由到 keyWindow contextId（App 内具体窗口收到）
     UIWindow *kw = nil;
     for (UIWindow *w in [UIApplication sharedApplication].windows) if (w.isKeyWindow) { kw = w; break; }
+    UIApplication *app = [UIApplication sharedApplication];
     if (kw && fDigitizerInfo) {
         unsigned cid = 0;
-        @try { cid = ((unsigned (*)(id, SEL))objc_msgSend)(kw, @selector(_contextId)); } @catch (NSException *e) {}
+        @try { cid = [kw _contextId]; } @catch (NSException *e) {}
         fDigitizerInfo(parent, (uint32_t)cid, 0, 0, NULL, 0, 0);
     }
-    if ([UIApplication sharedApplication] respondsToSelector:@selector(_enqueueHIDEvent:)]) {
-        @try { ((void (*)(id, SEL, id))objc_msgSend)([UIApplication sharedApplication], @selector(_enqueueHIDEvent:), parent); }
-        @catch (NSException *e) {}
+    if ([app respondsToSelector:@selector(_enqueueHIDEvent:)]) {
+        @try { [app _enqueueHIDEvent:(__bridge id)parent]; } @catch (NSException *e) {}
     }
     if (fSetSender) fSetSender(parent, UC_kDigitizerSenderID);
     fDispatch(client, parent);
