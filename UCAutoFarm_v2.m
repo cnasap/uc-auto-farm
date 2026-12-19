@@ -8,6 +8,12 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v4.5（2026-12-19）：
+ *   - 修复 watching 永久卡死：超时判定从被 UC 冻结的 JS setInterval 挪到原生 NSTimer 驱动的 __ucafTick 内。
+ *     v4.4 日志：17:59:21 点了一次 CLICK[ad] 后 PHASE=watching 卡 52 秒、无任何 watch-timeout reset。
+ *   - 修复「合成事件点不动」：doClick 把目标 CSS 坐标+viewport 入队，原生 pump 取回后用真实
+ *     UITouch/UIEvent（isTrusted=true）补点（ucDrainTapQueue / ucSyntheticTapAtWindowPoint）。
+ *   - killDialog 加 btn-fallback：条件不命中时直接隐藏按钮及 2 层祖先，终结连续 DIALOG kill miss。
  * v4.4（2026-12-19）：
  *   - 进任务页先等 DOM 加载稳定（loggedInEvidence>=2 且候选稳定），再执行任务；不再一进页就狂点登录。
  *   - 依据抓包 1.har：服务端已返回已登录用户态、hasAuthorized=false 触发绑定引导层；
@@ -370,8 +376,13 @@ static NSString *UCInjectJS(void) {
     "return ok;}catch(_e){P('touchErr '+_e);return 0;}}"
     "function doClick(e,t,phase){try{var nw=Date.now();if(window.__ucafClicked[t]&&nw-window.__ucafClicked[t]<8000)return;window.__ucafClicked[t]=nw;"
     "var r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
+    // v4.5：合成事件 isTrusted=false，UC H5 任务按钮不认（v4.4 日志 CLICK[ad] touch=1/1 后广告没真正起）。
+    // 把 CSS 坐标+viewport 尺寸入队，由主线程 NSTimer 的 pump 取回后用真实 UIEvent 补点。
+    "if(!window.__ucafTapQ)window.__ucafTapQ=[];"
+    "if(r.width>0&&r.height>0&&x>=0&&y>=0){window.__ucafTapQ.push([Math.round(x),Math.round(y),window.innerWidth||0,window.innerHeight||0,String(t).slice(0,24)]);"
+    "if(window.__ucafTapQ.length>8)window.__ucafTapQ.shift();}"
     "var t1=fireTouch(e,x,y,'touchstart',1);var t2=fireTouch(e,x,y,'touchend',0);"
-    "e.click();P('CLICK['+phase+'] '+t+' touch='+t1+'/'+t2);}catch(ex){P('clickErr '+ex);}}"
+    "e.click();P('CLICK['+phase+'] '+t+' touch='+t1+'/'+t2+' q='+(window.__ucafTapQ||[]).length);}catch(ex){P('clickErr '+ex);}}"
     // v4.4：已登录判定——用服务端下发的用户态 DOM 证据判断，不看「同意并登录」弹窗。
     // 依据 1.har：farm.uc.cn/home 返回 data.userInfo(avatar/inviteCode/hasSubscribed=true/
     // ucFarmHasAuth=true/firstLogin=false)，同时 hasAuthorized=false → H5 据此弹「同意并登录」绑定引导层。
@@ -396,6 +407,10 @@ static NSString *UCInjectJS(void) {
     "var ov=document.querySelectorAll('[class*=mask],[class*=overlay],[class*=modal],[class*=dialog],[class*=popup]');"
     "for(var k=0;k<ov.length;k++){var oc=(ov[k].className||'');if(/mask|overlay|modal|dialog|popup/i.test(oc)){ov[k].style.setProperty('display','none','important');}}"
     "P('DIALOG killed tag='+hit.tagName+' h='+Math.round(hit.getBoundingClientRect().height));return 1;}"
+    // v4.5 兜底：条件全不命中（v4.4 日志连续 kill miss）时，直接把引导按钮本身及其 2 层祖先隐藏，
+    // 让「同意并登录/不同意」从 cands() 消失，不再每 tick 重复处理。
+    "try{var b=btn;for(var z=0;z<3&&b;b=b.parentElement){b.style.setProperty('display','none','important');b.setAttribute('data-ucaf-killed','1');}"
+    "P('DIALOG killed btn-fallback');return 1;}catch(_e){}"
     "P('DIALOG kill miss');return 0;}catch(e){P('DIALOG killErr '+e);return 0;}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
     // v2.1：跳过/关闭按钮不受 isFarm 门控（穿山甲广告页在 csj/其他域，H5 跳过按钮也必须能点）
@@ -405,6 +420,12 @@ static NSString *UCInjectJS(void) {
     // scene 门控直接删除（农场页由 isFarm() 判断，广告页跳过靠原生扫描，不依赖 scene 标志）。
     "window.__ucafTick=function(){try{window.__ucafTickN=(window.__ucafTickN||0)+1;"
     "if(window.__ucafEnabled===0)return;"
+    // v4.5 核心修复：watching 超时改为「原生 NSTimer 驱动的 tick 内判定」。
+    // v4.4 把它挂在 JS setInterval 上，但 UC 冻结了任务页 WKWebView 的 JS timer（v3.9 同源问题）：
+    // 日志里 PHASE=watching 卡了 52 秒，一次 watch-timeout reset 都没有 → 状态机永久停摆。
+    "if(window.__ucafPhase==='watching'&&window.__ucafWatchStart&&Date.now()-window.__ucafWatchStart>14000){"
+    "P('WATCH TIMEOUT (native tick) -> idle');window.__ucafPhase='idle';window.__ucafWatchStart=0;"
+    "window.__ucafNativeSkip=0;window.__ucafAdSig='';}"
     "if(window.__ucafTickN%5===0){P('TICK n='+window.__ucafTickN+' phase='+window.__ucafPhase+' cand='+cands().length+' en='+window.__ucafEnabled+' sc='+window.__ucafScene);}"
     "if(document.body&&/没有更多|没有更多的视频|明日再来|已领完|已做完/.test(document.body.innerText||''))window.__ucafNoMore=1;"
     // v2.9 关键修复：广告原生跳过后回到任务页 = 本轮完成。
@@ -416,7 +437,7 @@ static NSString *UCInjectJS(void) {
     "var done=false;"
     "if(window.__ucafNativeSkip&&Date.now()-window.__ucafNativeSkip>2000)done=true;"
     "else if(window.__ucafAdSig&&sig&&sig!==window.__ucafAdSig)done=true;"
-    "if(done){window.__ucafRound++;window.__ucafPhase='idle';window.__ucafNativeSkip=0;window.__ucafAdSig='';"
+    "if(done){window.__ucafRound++;window.__ucafPhase='idle';window.__ucafNativeSkip=0;window.__ucafAdSig='';window.__ucafWatchStart=0;"
     "P('ROUND '+window.__ucafRound+' DONE (ad returned)');return;}}"
     // v4.4：页面就绪门控——进任务页先等 DOM 加载稳定，加载完成前不执行任何点击（含登录）。
     // 用户诉求：先进去等待加载，加载完成后再执行任务，而不是一进页面就一直弹登录。
@@ -451,7 +472,7 @@ static NSString *UCInjectJS(void) {
     "if(ads.length&&window.__ucafPhase!=='watching'&&Date.now()-window.__ucafTaskLast>1500){"
     "var pick=ads[window.__ucafTaskCursor%ads.length];"
     "window.__ucafTaskCursor=(window.__ucafTaskCursor+1)%ads.length;window.__ucafTaskLast=Date.now();"
-    "window.__ucafPhase='watching';window.__ucafNativeSkip=0;"
+    "window.__ucafPhase='watching';window.__ucafNativeSkip=0;window.__ucafWatchStart=Date.now();"
     "window.__ucafAdSig=(body.match(/\\d+\\/\\d+/g)||[]).join(',');"
     "doClick(pick.e,pick.k,'ad');return;}"
     "}catch(e){P('tickErr '+e);}};"
@@ -590,6 +611,71 @@ static void ucFireTap(UIView *v, NSString *txt) {
     ucNotifyNativeSkip(txt);
 }
 static NSMutableDictionary *ucLastNat = nil;  // text -> last click ts
+
+// v4.5：按「屏幕坐标」投递真实 UITouch/UIEvent（isTrusted=true），补 JS 合成事件点不动的坑。
+// 与 ucSyntheticTapOn 相同原理，但目标是 window 坐标系里的一个点，用 hitTest 找真正响应者。
+static void ucSyntheticTapAtWindowPoint(CGPoint wp, NSString *tag) {
+    @try {
+        UIWindow *win = [UIApplication sharedApplication].keyWindow;
+        if (!win) return;
+        if (wp.x < 0 || wp.y < 0 || wp.x > win.bounds.size.width || wp.y > win.bounds.size.height) return;
+        UIView *hit = [win hitTest:wp withEvent:nil];
+        if (!hit) return;
+        NSString *ckey = [NSString stringWithFormat:@"pt:%.0f,%.0f", wp.x, wp.y];
+        double now = [NSDate date].timeIntervalSince1970;
+        double last = [ucLastNat[ckey] doubleValue];
+        if (now - last < 4.0) return;                 // 同坐标 4 秒冷却，防连点
+        ucLastNat[ckey] = @(now);
+        NSNumber *ts = @([[NSDate date] timeIntervalSinceReferenceDate]);
+        UITouch *t = [UITouch new];
+        [t setValue:win forKey:@"_window"];
+        [t setValue:hit forKey:@"_view"];
+        [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_locationInWindow"];
+        [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_previousLocationInWindow"];
+        [t setValue:@(1) forKey:@"_tapCount"];
+        [t setValue:@(UITouchTypeDirect) forKey:@"_type"];
+        [t setValue:@(UITouchPhaseBegan) forKey:@"_phase"];
+        [t setValue:ts forKey:@"_timestamp"];
+        UIEvent *ev = [UIEvent new];
+        [ev setValue:@(UIEventTypeTouches) forKey:@"_type"];
+        [ev setValue:[NSSet setWithObject:t] forKey:@"_touches"];
+        [ev setValue:win forKey:@"_window"];
+        [[UIApplication sharedApplication] sendEvent:ev];
+        [t setValue:@(UITouchPhaseEnded) forKey:@"_phase"];
+        [[UIApplication sharedApplication] sendEvent:ev];
+        UCLog([NSString stringWithFormat:@"NATIVE REALTAP hit=%@ at=(%.0f,%.0f) tag=%@",
+               NSStringFromClass([hit class]), wp.x, wp.y, tag ?: @""]);
+    } @catch (NSException *e) {
+        UCLog([NSString stringWithFormat:@"NATIVE REALTAP err=%@", e.reason ?: @"?"]);
+    }
+}
+
+// v4.5：pump 每 2 秒把任务页 JS 入队的 CSS 坐标取回，换算成屏幕点后补一次真实点击。
+// CSS 坐标 → WKWebView bounds(点) → window 坐标；只在可见的任务页 webview 上做，避免误点广告页。
+static void ucDrainTapQueue(WKWebView *wv) {
+    if (!ucafEnabled || !ucSceneActive || !UCWebViewVisible(wv)) return;
+    NSString *u = wv.URL.absoluteString ?: @"";
+    if (!UCIsTaskURL(u)) return;
+    [wv evaluateJavaScript:@"(function(){var q=window.__ucafTapQ||[];window.__ucafTapQ=[];return JSON.stringify(q);})()"
+          completionHandler:^(id r, NSError *e) {
+        if (![r isKindOfClass:[NSString class]] || [r length] < 3) return;
+        NSData *d = [r dataUsingEncoding:NSUTF8StringEncoding];
+        NSArray *q = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if (![q isKindOfClass:[NSArray class]]) return;
+        CGFloat bw = wv.bounds.size.width, bh = wv.bounds.size.height;
+        for (NSArray *it in q) {
+            if (![it isKindOfClass:[NSArray class]] || [it count] < 4) continue;
+            CGFloat cx = [it[0] doubleValue], cy = [it[1] doubleValue];
+            CGFloat vw = [it[2] doubleValue], vh = [it[3] doubleValue];
+            if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) continue;
+            // CSS px → WKWebView 点坐标（viewport 与 bounds 比例）
+            CGPoint p = CGPointMake(cx * bw / vw, cy * bh / vh);
+            CGPoint wp = [wv convertPoint:p toView:nil];   // nil = window 坐标
+            NSString *tag = ([it count] > 4 && [it[4] isKindOfClass:[NSString class]]) ? it[4] : @"";
+            ucSyntheticTapAtWindowPoint(wp, tag);
+        }
+    }];
+}
 
 static BOOL ucScanNative(UIView *v, NSString *txt) {
     if (!v || v.hidden || v.alpha < 0.01) return NO;
@@ -766,6 +852,7 @@ static void ucPumpWebViewsOnce(void) {
                 lastDump = result; UCLog([NSString stringWithFormat:@"DOM>> %@", result]);
             }
         }];
+        ucDrainTapQueue(wv);   // v4.5：把 JS 入队的坐标用真实触摸补点
     }
 }
 // v2.1：GCD dispatch_source 定时器在本注入环境不触发（真机日志证实），改 NSTimer + CommonModes
@@ -1121,7 +1208,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.4 (wait page ready + hide bind guide, no login click, block external app jump) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.5 (native-tick watch timeout + real UIEvent tap + dialog fallback) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
