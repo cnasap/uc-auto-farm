@@ -143,7 +143,7 @@ static void UCResetLog(void) { fclose(fopen([UCLogPath() UTF8String], "w")); }
 static NSString *UCBuiltinTaskURL(void) {
     static NSString *u = nil; static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSString *b64 = [    @"aHR0cHM6Ly9icm9jY29saS51Yy5jbi9hcHBzL05LRng1WEFoeC9yb3V0ZXMvd2FsZmFyZT93ZWJDb21wYXNzQXBwPXRydWUmY29tcGFzc19wYXJhbXM9bmFt"
+        NSString *b64 = @"aHR0cHM6Ly9icm9jY29saS51Yy5jbi9hcHBzL05LRng1WEFoeC9yb3V0ZXMvd2FsZmFyZT93ZWJDb21wYXNzQXBwPXRydWUmY29tcGFzc19wYXJhbXM9bmFt"
     @"ZTp1Y2xpdGV3ZWxmYXJlbmV3JnVjX3BhcmFtX3N0cj1kc2RuZnJwZmJpdmVzc2NwZ2ltaWJ0Ym1uaWpibGF1cHV0b2dwaW50bndrdHByY2htdGJkJmRzPWJU"
     @"a3dCZWNBdlVYUkhnQS9nZHlBSGJIc0tmVXdtd3RNSUkrcVBWZHlvY2NEa2clM0QlM0QmZG49MTIwNDUwMzMwNDQxLTMyZDQ4ODNiJmZyPWlwaG9uZSZwZj00"
     @"NCZiaT05OTcmdmU9MTkuMy4wLjMxMjEmc3M9NDE0eDczNiZtaT1pUGhvbmU5LDImYnQ9VUMmYm09V1dXJm5pPWJUa3dCUms4USt2UWxlcWRMdlo5SkdvanRN"
@@ -153,7 +153,7 @@ static NSString *UCBuiltinTaskURL(void) {
     @"MVdyMjJ4QTc4RmMyeC9ESlhBNUZtbHJIZHpmYnhNZnZpeFJNNUtHaWlJUEJ5SkQmdWNfYml6X3N0cj1TOmN1c3RvbSU3Q0M6ZnVsbF9zY3JlZW4lN0NPUFQ6"
     @"SU1NRVJTSVZFQDEmc2lnbl93Zz1BQVN5M2dnTWJYVmZIYnRUd3hPSFVxRTZSSHVLYk52allieFlDSndoSHljeVlKUStpdHQvZWF3aUh0VS9mMXh1eld3JTNE"
     @"Jmtwc193Zz1BQVRnVFlLQ04veXQxVG50cHpxcmxDaHh3MFVnS24weDBVakpIbnNYQWhEQnBLRkhEYVZzZFE4eFFqTFE4ZmxGQ0Z5YUlmUlBoanZVTkRIUkp6"
-    @"L2YxaTZ5TUdiSHhHajIvL1AwaTlKUHlVclhYUSUzRCUzRCZ2Y29kZT0xNzk3NjcyMDI4Mzc0JmVudHJ5PW1pbmd6aGFuc2hpeWFuJndmX2NvbnRhaW5lcj0x"];
+    @"L2YxaTZ5TUdiSHhHajIvL1AwaTlKUHlVclhYUSUzRCUzRCZ2Y29kZT0xNzk3NjcyMDI4Mzc0JmVudHJ5PW1pbmd6aGFuc2hpeWFuJndmX2NvbnRhaW5lcj0x";
         NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
         u = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
     });
