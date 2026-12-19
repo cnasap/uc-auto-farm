@@ -294,13 +294,20 @@ static NSString *UCInjectJS(void) {
     // v4.1：iOS WKWebView 不支持 `new Touch({...})` 构造函数（抛 Illegal constructor），
     // 之前 touch 派发整段被 catch 吞掉，只剩 e.click()，UC 协议弹窗不认 → 点不掉。
     // 改用 iOS Safari 支持的 document.createTouch() + 手写 TouchEvent（用 createEvent 初始化）。
-    "function fireTouch(e,x,y,type,withTouches){try{var doc=e.ownerDocument||document;"
+    // v4.2 修复：旧 initTouchEvent 只传 15 参且第14位(touches)传了数字 0 → WebKit 要求 TouchList，抛异常 → touch 全失败。
+    // 方案1(优先)：new TouchEvent(...) 构造器，touches 收数组（iOS14 支持 TouchEvent 构造器，但 Touch 构造器不支持→用 createTouch）。
+    // 方案2(兜底)：createEvent + 正确 16 参 initTouchEvent + createTouchList。
+    "function fireTouch(e,x,y,type){try{var doc=e.ownerDocument||document;"
     "var tt=doc.createTouch?doc.createTouch(window,e,1,x,y,x,y):null;"
-    "if(!tt)return 0;"
-    "var ev=doc.createEvent('TouchEvent');"
-    "if(ev.initTouchEvent)ev.initTouchEvent(type,true,true,window,0,0,x,y,tt,tt,tt,1,0,0,0);"
-    "else return 0;"
-    "e.dispatchEvent(ev);return 1;}catch(_e){P('touchErr '+_e);return 0;}}"
+    "if(!tt){P('touchErr noTouch');return 0;}"
+    "var ev=null,ok=0;"
+    "try{ev=new TouchEvent(type,{touches:[tt],targetTouches:[tt],changedTouches:[tt],bubbles:true,cancelable:true});"
+    "e.dispatchEvent(ev);ok=1;}catch(_e1){P('touchErrCtor '+_e1);}"
+    "if(!ok){try{ev=doc.createEvent('TouchEvent');"
+    "var tl=doc.createTouchList?doc.createTouchList(tt):[tt];"
+    "if(ev.initTouchEvent){ev.initTouchEvent(type,true,true,window,0,x,y,x,y,false,false,false,false,tl,tl,tl);"
+    "e.dispatchEvent(ev);ok=1;}}catch(_e2){P('touchErrInit '+_e2);}}"
+    "return ok;}catch(_e){P('touchErr '+_e);return 0;}}"
     "function doClick(e,t,phase){try{var nw=Date.now();if(window.__ucafClicked[t]&&nw-window.__ucafClicked[t]<8000)return;window.__ucafClicked[t]=nw;"
     "var r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
     "var t1=fireTouch(e,x,y,'touchstart',1);var t2=fireTouch(e,x,y,'touchend',0);"
@@ -771,7 +778,9 @@ static void ucEnsureFloatWindow(void) {
 
 // 用户提供的真实入口（初始种子；运行时优先用自学习到的当次完整 URL，避免一次性参数过期）
 static NSString * const kUCFarmSeed = @"https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&ds=bTkwBecAvUXRHgA%2FgdyAHbHsKfUwmwtMII%2BqPVdyoccDkg%3D%3D&dn=120450330441-32d4883b&fr=iphone&pf=44&bi=997";
-static NSString * const kUCYuanbaoSeed = @"https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true";
+// v4.2：用户提供元宝页完整 URL（带 sign_wg/kps_wg/ut/pc/ds/mt 鉴权）。注意这些参数时效性，
+// 写死的种子仅作首次兜底；运行时 ucLearnTaskURLs 会自学习到当次新鲜完整 URL 并优先使用。
+static NSString * const kUCYuanbaoSeed = @"https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true&compass_params=name:uclitewelfarenew&uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtbd&ds=bTkwBecAvUXRHgA/gdyAHbHsKfUwmwtMII+qPVdyoccDkg%3D%3D&dn=120450330441-32d4883b&fr=iphone&pf=44&bi=997&ve=19.3.0.3121&ss=414x736&mi=iPhone9,2&bt=UC&bm=WWW&ni=bTkwBRk8Q+vQleqdLvZ9JGojtM7mZ1ry66Qde5SCtEs0nw+l&jb=2&la=zh-cn&up=s:iP4.X%7Cf:iphone%7Cm:iPhone%7Cb:apple&ut=AATMgJ79bqE6BRZ298BYFhH9vq1A4KVwbp5ALTmv8rYjBg%3D%3D&og=GR&pi=1242x2208&nt=2&nw=WIFI&pr=UCBrowser&mt=JpQBs1VLPM37HBKiiV6ImmKJa73V9TIK&bd=apple&pc=AASZtg30J6cEZGl0meB9hj0EMvk2gAaMNzGNpFt5/1Wr22xA78Fc2x/DJXA5FmlrHdzfbxMfvixRM5KGiiIPByJD&uc_biz_str=S:custom%7CC:full_screen%7COPT:IMMERSIVE@1&sign_wg=AASy3ggMbXVfHbtTwxOHUqE6RHuKbNvjYbxYCJwhHycyYJQ+itt/eawiHtU/f1xuzWw%3D&kps_wg=AATgTYKCN/yt1TntpzqrlChxw0UgKn0x0UjJHnsXAhDBpKFHDaVsdQ8xQjLQ8flFCFyaIfRPhjvUNDHRJz/f1i6yMGbHxGj2//P0i9JPyUrXXQ%3D%3D&vcode=1797672028374&entry=mingzhanshiyan&wf_container=1";
 
 static NSString *ucLearnedFarmNorm = nil;   // 归一化农场 URL（稳定标识，防动态参数刷屏）
 static NSString *ucLearnedFarmFull = nil;    // 完整农场 URL（导航用，含新鲜参数）
@@ -1007,7 +1016,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.1 (iOS createTouch + no auto-yuanbao) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.2 (fix initTouchEvent TouchList + full yuanbao URL) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
