@@ -321,9 +321,16 @@ static NSString *UCInjectJS(void) {
     "var cs=cands();"
     // v3.5：首次进农场会弹「一键绑定送大额肥料 / 同意并登录 / 不同意」授权层，
     // 不点掉任务列表根本不渲染（v3.4 日志 EL[0..4] 全是这个弹窗、TASKS=0）。
-    "if(isFarm()){for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
-    "if(lt.length<=10&&/同意并登录|同意授权|授权并登录|立即登录|一键绑定/.test(lt)){"
-    "doClick(cs[li].e,lt,'login');return;}}}"
+    // v4.0：旧正则「一键绑定」先命中弹窗标题「一键绑定送大额肥料!」(长度9)就 return，
+    // 真正的按钮「同意并登录」(EL[3])永远轮不到 → 授权层关不掉、任务列表不渲染。
+    // 改为：只认明确的登录按钮文案，且排除标题特征（感叹号/肥料/元宝/奖励/大额/送）。
+    "if(isFarm()){var lg=null;"
+    "for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
+    "if(lt.length>8||/[!！]/.test(lt)||/肥料|元宝|奖励|大额|送/.test(lt))continue;"
+    "if(/同意并登录|同意授权|授权并登录|立即登录|同意并继续|一键登录/.test(lt)){lg=cs[li];break;}}"
+    "if(!lg)for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
+    "if(lt.length<=6&&!/[!！]/.test(lt)&&/一键绑定|绑定登录|去登录/.test(lt)){lg=cs[li];break;}}"
+    "if(lg){doClick(lg.e,lg.t,'login');return;}}"
     // v3.0：领取 > 跳过/返回 > 任务列表（按任务行去重后轮流点）
     "var claim=null,skip=null,ads=[],seen={};"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
@@ -995,7 +1002,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.9 (native-driven tick: bypass frozen JS setInterval) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.0 (native tick + precise login button: skip title) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
