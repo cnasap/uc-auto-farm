@@ -527,6 +527,11 @@ static NSString *UCInjectJS(void) {
     // v5.7：任务 key = 去数字后的文案 + 网格坐标，保证面板里每个按钮都是独立任务
     "function tkey(c){var t=c.t.replace(/\\d+\\/\\d+/g,'').replace(/\\+\\d+/g,'').replace(/\\d{3,}/g,'').replace(/\\s+/g,'').slice(0,24);"
     "return t+'@'+Math.round(c.x/30)+','+Math.round(c.y/30);}"
+    // v5.9：比较广告前后所有 x/y 进度，任一同分母的分子变大 = 任务真的前进了一格。
+    // 页面切换导致 x/10 出现或消失不算（A 或 B 为空时返回 false）。
+    "window.__ucafProgGrow=function(a,b){var A=(a||'').match(/\\d+\\/\\d+/g)||[],B=(b||'').match(/\\d+\\/\\d+/g)||[];"
+    "if(!A.length||!B.length)return false;for(var i=0;i<B.length;i++){var m=B[i].split('/'),bn=parseInt(m[0],10);"
+    "for(var j=0;j<A.length;j++){var n=A[j].split('/');if(n[1]===m[1]&&parseInt(n[0],10)<bn)return true;}}return false;};"
     // v5.7b：常驻但点不掉的按钮（授权层/×/领取）不能一直占着 tick，点 3 次后冷却 60 秒
     "function _cool(k,ms){if(!window.__ucafAct)window.__ucafAct={};var r=window.__ucafAct[k]||{t:0,n:0};var now=Date.now();"
     "if(now-r.t>120000)r.n=0;if(r.n>=3&&now-r.t<60000)return 0;if(now-r.t<ms)return 0;"
@@ -634,10 +639,14 @@ static NSString *UCInjectJS(void) {
     "var done=false;"
     // v5.8：完成只认两个硬证据——页面自己发的 complete 请求成功、或进度数字真的变了。
     "if((window.__ucafCompleteN||0)>(window.__ucafCompleteSeen||0)){done=true;window.__ucafCompleteSeen=window.__ucafCompleteN;}"
-    "else if(window.__ucafAdSig&&sig&&sig!==window.__ucafAdSig)done=true;"
-    // 广告关了但没完成 → 只回 idle 继续轮换，绝不虚报 ROUND DONE
-    "if(!done&&window.__ucafAdClosed&&Date.now()-window.__ucafAdClosed>2000&&window.__ucafWatchStart&&Date.now()-window.__ucafWatchStart>8000){"
-    "window.__ucafPhase='idle';window.__ucafWatchStart=0;P('AD CLOSED (no complete) -> idle');return;}"
+    // v5.9：sig 变化只在「进度分子真的变大」时才算完成；页面切换导致 x/10 出现/消失不算。
+    "else if(window.__ucafAdSig&&window.__ucafProgGrow(window.__ucafAdSig,sig))done=true;"
+    // v5.9：残忍离开后进度没涨 → 重进同一任务（用户机制：跳过→残忍离开→再进广告循环），
+    // 不是换下一个任务。清掉该任务的冷却，让下一 tick 立刻重刷它，直到进度增长或到上限。
+    "if(!done&&window.__ucafAdClosed&&Date.now()-window.__ucafAdClosed>1500&&window.__ucafWatchStart){"
+    "var rk=window.__ucafCurKey;if(rk&&window.__ucafTried&&window.__ucafTried[rk]){window.__ucafTried[rk].t=0;window.__ucafTried[rk].n=0;}"
+    "window.__ucafPhase='idle';window.__ucafWatchStart=0;window.__ucafAdClosed=0;"
+    "P('AD CLOSED -> REENTER SAME '+String(rk||'').slice(0,20));return;}"
     "if(done){window.__ucafRound++;window.__ucafPhase='idle';window.__ucafAdClosed=0;window.__ucafAdSig='';window.__ucafWatchStart=0;"
     "P('ROUND '+window.__ucafRound+' DONE (task complete)');return;}}"
     // v4.4：页面就绪门控——进任务页先等 DOM 加载稳定，加载完成前不执行任何点击（含登录）。
@@ -672,10 +681,11 @@ static NSString *UCInjectJS(void) {
     "if(ads.length&&window.__ucafPhase!=='watching'&&Date.now()-window.__ucafTaskLast>2500){"
     "if(!window.__ucafTried)window.__ucafTried={};var now=Date.now(),best=null,bestT=1e13;"
     "for(var a=0;a<ads.length;a++){var k2=ads[a].k;var rec=window.__ucafTried[k2]||{t:0,n:0};"
-    "var cool=rec.n>=2?120000:(rec.n>=1?45000:4000);"
+    // v5.9：完成判定收紧后允许同一任务快速重刷（残忍离开→再进广告循环）
+    "var cool=rec.n>=3?30000:(rec.n>=2?8000:2500);"
     "if(now-rec.t<cool)continue;if(rec.t<bestT){bestT=rec.t;best=ads[a];}}"
     "if(!best){window.__ucafTaskLast=now-1500;if(window.__ucafTickN%5===0)P('TASK all cooling n='+ads.length);}"
-    "else{var rec2=window.__ucafTried[best.k]||{t:0,n:0};window.__ucafTried[best.k]={t:now,n:rec2.n+1};"
+    "else{var rec2=window.__ucafTried[best.k]||{t:0,n:0};window.__ucafTried[best.k]={t:now,n:Math.min(rec2.n+1,3)};"
     "window.__ucafTaskTriedCount=Object.keys(window.__ucafTried).length;window.__ucafTaskLast=now;window.__ucafCurKey=best.k;"
     "window.__ucafPhase='watching';window.__ucafAdClosed=0;window.__ucafWatchStart=now;"
     "window.__ucafAdSig=(body.match(/\\d+\\/\\d+/g)||[]).join(',');"
@@ -793,7 +803,7 @@ static NSString *UCInjectJS(void) {
     "try{var _wk=[];for(var _k in window){try{if(/uc|web|bridge|jsb|sign|windvane|prompt|ali|sg|security|message/i.test(_k)&&_k.indexOf('__ucaf')<0)_wk.push(_k);}catch(e){}}"
     "P('WINKEYS '+_wk.join(',').slice(0,500));}catch(e){}"
     "try{if(window.webkit&&window.webkit.messageHandlers){try{P('MSGHANDLERS '+Object.keys(window.webkit.messageHandlers).join(','));}catch(e){P('mhErr '+e);}}}catch(e){}"
-    "P('INSTALLED v5.8 '+location.href);"
+    "P('INSTALLED v5.9 '+location.href);"
     "})();";
 }
 
@@ -1352,6 +1362,23 @@ static BOOL ucDeclineOpenApp(void) {
     }
     return NO;
 }
+// v5.9：广告弹层（跳过/残忍离开/退出将失去奖励/继续体验）存在时返回 YES。
+// 此时 ucAutoOpenTaskPage 的坐标兜底点右下角会打断广告页 → 掉到助力页，必须禁止。
+static BOOL ucAdOverlayPresent(void) {
+    NSMutableArray *labels = [NSMutableArray array];
+    NSInteger cnt = 0;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden) continue;
+        ucCollectLabels(w, labels, &cnt);
+    }
+    for (NSString *s in labels) {
+        if ([s rangeOfString:@"残忍离开"].location != NSNotFound ||
+            [s rangeOfString:@"退出将失去奖励"].location != NSNotFound ||
+            [s rangeOfString:@"再看几秒就能领"].location != NSNotFound ||
+            [s rangeOfString:@"继续体验"].location != NSNotFound) return YES;
+    }
+    return NO;
+}
 // v3.1：外部 App 体验页（斗地主/头条/千问等）也有「跳过」，但点了会丢奖励。
 // 这些页面有「下载中 / 体验15秒得 / 去已有N人加购」特征，命中时暂停原生跳过扫描。
 static BOOL ucHoldNativeSkip(void) {
@@ -1812,6 +1839,8 @@ static NSInteger ucMinePageEvidence(void) {
 static NSTimeInterval ucLastURLNav = 0;   // v5.3：URL 导航冷却
 
 static BOOL ucAutoOpenTaskPage(void) {
+    // v5.9：广告弹层里禁止自动导航（尤其坐标兜底点右下角会打断「跳过→残忍离开→再进广告」循环）
+    if (ucafEnabled && ucAdOverlayPresent()) return NO;
     if (!ucafEnabled || ucRotStopped) return NO;
     BOOL needResume = ucRotPaused;
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
@@ -1955,7 +1984,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.8 (real complete detection + no-fill switch + skip countdown) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.9 (skip-abandon loop + reenter same task + no ad-overlay misclick) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
