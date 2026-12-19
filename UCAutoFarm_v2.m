@@ -289,8 +289,14 @@ static NSString *UCInjectJS(void) {
     "return best||(e.innerText||e.textContent||'').trim();}"
     "function match(t,arr){for(var k=0;k<arr.length;k++){if(t.indexOf(arr[k])>=0)return true;}return false;}"
     "function excluded(t){return match(t,EX);}"
+    // v3.6：UC 农场 H5 的授权弹窗/任务按钮只认真实 touch，e.click() 无效（日志点 12 次 TASKS 仍 0）。
+    // 先派发合成 touchstart/touchend 再兜底 click，覆盖 React/Vue 绑 touch 的按钮。
     "function doClick(e,t,phase){try{var nw=Date.now();if(window.__ucafClicked[t]&&nw-window.__ucafClicked[t]<8000)return;window.__ucafClicked[t]=nw;"
-    "P('CLICK['+phase+'] '+t);e.click();}catch(ex){P('clickErr '+ex);}}"
+    "var r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
+    "try{var tt=new Touch({identifier:1,target:e,clientX:x,clientY:y,pageX:x,pageY:y});"
+    "e.dispatchEvent(new TouchEvent('touchstart',{touches:[tt],targetTouches:[tt],changedTouches:[tt],bubbles:true,cancelable:true}));"
+    "e.dispatchEvent(new TouchEvent('touchend',{touches:[],targetTouches:[],changedTouches:[tt],bubbles:true,cancelable:true}));}catch(_e){}"
+    "e.click();P('CLICK['+phase+'] '+t);}catch(ex){P('clickErr '+ex);}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
     // v2.1：跳过/关闭按钮不受 isFarm 门控（穿山甲广告页在 csj/其他域，H5 跳过按钮也必须能点）
     "window.__ucafTick=function(){try{if(!window.__ucafEnabled)return;if(!window.__ucafScene)return;"
@@ -382,6 +388,45 @@ static void ucNotifyNativeSkip(NSString *txt) {
     }
     UCLog(@"NATIVE SKIP notified to JS");
 }
+// v3.6：合成真实触摸事件——唯一能点动非 UIControl 元素的方式。
+// 日志实证：「残忍离开」是纯 UILabel(a11y=0)、首页「芭芭农场」是 UCHomeFameSiteElement(ok=0)，
+// sendActionsForControlEvents 只对 UIControl 有效、accessibilityActivate 对它们返回 NO。
+// 这里构造 UITouch/UIEvent 并直接投递 touchesBegan/touchesEnded 给目标 view，模拟真机手指点击。
+static BOOL ucSyntheticTapOn(UIView *v) {
+    @try {
+        UIWindow *win = v.window ?: [UIApplication sharedApplication].keyWindow;
+        if (!win || !v) return NO;
+        CGRect rr = [v convertRect:v.bounds toView:win];
+        CGPoint wp = CGPointMake(rr.origin.x + rr.size.width / 2.0, rr.origin.y + rr.size.height / 2.0);
+        if (wp.x < 0 || wp.y < 0 || wp.x > win.bounds.size.width || wp.y > win.bounds.size.height) return NO;
+        // 走系统命中测试：hitTest 找到真正该响应的 view（手势/代理都在这一层），再 sendEvent 分发
+        UIView *hit = [win hitTest:wp withEvent:nil] ?: v;
+        NSNumber *ts = @([[NSDate date] timeIntervalSinceReferenceDate]);
+        UITouch *t = [UITouch new];
+        [t setValue:win forKey:@"_window"];
+        [t setValue:hit forKey:@"_view"];
+        [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_locationInWindow"];
+        [t setValue:[NSValue valueWithCGPoint:wp] forKey:@"_previousLocationInWindow"];
+        [t setValue:[NSValue valueWithCGPoint:[hit convertPoint:wp fromView:win]] forKey:@"_locationInView"];
+        [t setValue:@(1) forKey:@"_tapCount"];
+        [t setValue:@(UITouchTypeDirect) forKey:@"_type"];
+        [t setValue:@(UITouchPhaseBegan) forKey:@"_phase"];
+        [t setValue:ts forKey:@"_timestamp"];
+        NSSet *touches = [NSSet setWithObject:t];
+        UIEvent *ev = [UIEvent new];
+        [ev setValue:@(UIEventTypeTouches) forKey:@"_type"];
+        [ev setValue:touches forKey:@"_touches"];
+        [ev setValue:win forKey:@"_window"];
+        [[UIApplication sharedApplication] sendEvent:ev];
+        [t setValue:@(UITouchPhaseEnded) forKey:@"_phase"];
+        [[UIApplication sharedApplication] sendEvent:ev];
+        UCLog([NSString stringWithFormat:@"NATIVE SYNTH-TAP hit=%@ at=(%.0f,%.0f)", NSStringFromClass([hit class]), wp.x, wp.y]);
+        return YES;
+    } @catch (NSException *e) {
+        UCLog([NSString stringWithFormat:@"NATIVE SYNTH-TAP err=%@", e.reason ?: @"?"]);
+        return NO;
+    }
+}
 static void ucFireTap(UIView *v, NSString *txt) {
     UIView *cur = v;
     // v2.9：8 层扩大到 16 层，「残忍离开」UILabel 的祖先 UIControl 可能在更上层
@@ -395,6 +440,8 @@ static void ucFireTap(UIView *v, NSString *txt) {
         cur = cur.superview;
     }
     BOOL ok = [v accessibilityActivate];
+    // v3.6：a11y 失败就用合成真实触摸（残忍离开这类纯 UILabel 唯一能点动的方式）
+    if (!ok) ok = ucSyntheticTapOn(v);
     UCLog([NSString stringWithFormat:@"NATIVE a11y=%d class=%@ text=%@", ok, NSStringFromClass([v class]), txt]);
     ucNotifyNativeSkip(txt);
 }
@@ -816,6 +863,8 @@ static BOOL ucTapTextInView(UIView *v, NSString *target, NSString *tag) {
             }
             if (!ok) ok = ucFireGestureOn(v);
             if (!ok) ok = [v accessibilityActivate];
+            // v3.6：首页「芭芭农场」入口 UCHomeFameSiteElement 三种方式都点不动，用合成真实触摸兜底
+            if (!ok) ok = ucSyntheticTapOn(v);
             UCLog([NSString stringWithFormat:@"NATIVE %@ '%@' class=%@ ok=%d",
                    tag, trim, NSStringFromClass([v class]), ok]);
             return YES;   // 命中即返回，避免同名父/子控件被重复点
@@ -926,7 +975,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.5 (native home-entry + visible-webview + login-dlg) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.6 (synthetic-touch + X600 + auto-cycle) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
