@@ -8,6 +8,15 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v4.6（2026-12-19）：【根因修复，不再治标】
+ *   用户指出「不找底层原因而是隐藏弹窗」思路不对：手动从链接/首页图标进任务页不会弹同意并登录。
+ *   根因 = 插件用写死种子 URL kUCFarmSeed 做 loadRequest（日志 09:59:05 "AUTO OPEN ... fallback"），
+ *   绕过 UC 页面栈/URL 签名；种子只有固定 ds/dn/fr/pf/bi，缺当次 ut/sign_wg/kps_wg/pc/mt，
+ *   服务端据 1.har 判 hasAuthorized=false → H5 弹「同意并登录/绑定淘宝」。
+ *   连带 ucLearnTaskURLs 学到的"新鲜 URL"其实就是这个坏种子（ROT learned FARM url 晚于 fallback）。
+ *   修复：① ucAutoOpenTaskPage 删掉种子 loadRequest 兜底，找不到首页图标就等待重试；
+ *   ② ucNavToTask 只用本次自学习完整 URL，无则不导航；③ 删除 killDialog/隐藏弹窗整套逻辑，
+ *   只留一次性诊断 AUTH GUIDE PRESENT；④ 保留 v4.5 的 watching 超时与真实触摸补点。
  * v4.5（2026-12-19）：
  *   - 修复 watching 永久卡死：超时判定从被 UC 冻结的 JS setInterval 挪到原生 NSTimer 驱动的 __ucafTick 内。
  *     v4.4 日志：17:59:21 点了一次 CLICK[ad] 后 PHASE=watching 卡 52 秒、无任何 watch-timeout reset。
@@ -337,7 +346,7 @@ static NSString *UCInjectJS(void) {
     "function cands(){var out=[];var els=document.querySelectorAll('button,a,div[role=button],span[role=button],[class*=btn],[class*=button],[class*=task],[class*=receive],[class*=claim],[class*=skip],[class*=close],[class*=ad]');"
     "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();"
     "if(!t||t.length>40||t.length<1)continue;"
-    // v4.3：跳过已被 killDialog 隐藏的弹窗（display:none 元素 innerText 仍可能非空）
+    // 跳过被标记隐藏的弹窗（display:none 元素 innerText 仍可能非空）；v4.6 起不再产生新标记
     "var skipEl=false,p=e;for(var j=0;j<6&&p;j++){if(p.getAttribute&&p.getAttribute('data-ucaf-killed')){skipEl=true;break;}p=p.parentElement;}"
     "if(skipEl)continue;"
     "var st=e.ownerDocument&&e.ownerDocument.defaultView?e.ownerDocument.defaultView.getComputedStyle(e):null;"
@@ -395,23 +404,8 @@ static NSString *UCInjectJS(void) {
     "var ev=(av?1:0)+(prog?1:0)+(tasks?1:0);"
     "if(ev>=2)window.__ucafLoggedIn=1;"
     "return ev;}"
-    // v4.4：隐藏绑定引导层。放宽条件（v4.3 因 txt.length<160/height<700 一直 kill miss）。
-    // 从「同意并登录」按钮向上找到含「同意并登录/绑定」的最小浮层（含遮罩），整层 display:none。
-    "function killDialog(btn){try{var n=btn,hit=null;"
-    "for(var i=0;i<10&&n&&n.parentElement;i++){n=n.parentElement;"
-    "var txt=(n.innerText||'').replace(/\\s+/g,' ').trim();"
-    "var rect=n.getBoundingClientRect();"
-    "if(/同意并登录|同意授权|同意并继续|一键登录|一键绑定|绑定淘宝|用户协议/.test(txt)&&txt.length<600&&rect.height>40&&rect.height<1200){hit=n;break;}}"
-    "if(hit){hit.style.setProperty('display','none','important');hit.setAttribute('data-ucaf-killed','1');"
-    // 连带隐藏顶部/底部遮罩（常见 class 含 mask/overlay/modal/dialog）
-    "var ov=document.querySelectorAll('[class*=mask],[class*=overlay],[class*=modal],[class*=dialog],[class*=popup]');"
-    "for(var k=0;k<ov.length;k++){var oc=(ov[k].className||'');if(/mask|overlay|modal|dialog|popup/i.test(oc)){ov[k].style.setProperty('display','none','important');}}"
-    "P('DIALOG killed tag='+hit.tagName+' h='+Math.round(hit.getBoundingClientRect().height));return 1;}"
-    // v4.5 兜底：条件全不命中（v4.4 日志连续 kill miss）时，直接把引导按钮本身及其 2 层祖先隐藏，
-    // 让「同意并登录/不同意」从 cands() 消失，不再每 tick 重复处理。
-    "try{var b=btn;for(var z=0;z<3&&b;b=b.parentElement){b.style.setProperty('display','none','important');b.setAttribute('data-ucaf-killed','1');}"
-    "P('DIALOG killed btn-fallback');return 1;}catch(_e){}"
-    "P('DIALOG kill miss');return 0;}catch(e){P('DIALOG killErr '+e);return 0;}}"
+    // v4.6：killDialog / 隐藏弹窗整套逻辑已删除——用户明确指出「不找底层原因而是隐藏」思路不对。
+    // 弹窗是入口 URL 缺会话鉴权造成的，根因在原生侧 ucAutoOpenTaskPage / ucNavToTask 已修。
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
     // v2.1：跳过/关闭按钮不受 isFarm 门控（穿山甲广告页在 csj/其他域，H5 跳过按钮也必须能点）
     // v3.8 关键修复：旧版 `if(!window.__ucafScene)return` 把 tick 全挡住了——UC 每次进广告都重建
@@ -449,17 +443,13 @@ static NSString *UCInjectJS(void) {
     "if((_ev>=2&&window.__ucafStable>=2)||window.__ucafWaitTicks>15){window.__ucafPageReady=1;P('PAGE READY ev='+_ev+' stable='+window.__ucafStable+' wait='+window.__ucafWaitTicks);}"
     "else{if(window.__ucafTickN%5===0)P('WAIT load ev='+_ev+' cand='+_n+' stable='+window.__ucafStable+' wait='+window.__ucafWaitTicks);return;}}}"
     "var cs=cands();"
-    // v4.4：登录/绑定引导层处理——依据 1.har，服务端已返回已登录用户态，
-    // hasAuthorized=false 触发 H5 弹「同意并登录/绑定淘宝」引导层；点它会触发登录失败（日志实证）。
-    // 策略：这种绑定引导层一律隐藏、绝不点击；只有纯「立即登录/一键登录」且无任何用户态证据时才点一次。
-    "if(isFarm()){var bind=null,realLogin=null;"
-    "for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
-    "if(lt.length>10||/[!！]/.test(lt)||/肥料|元宝|奖励|大额|送/.test(lt))continue;"
-    "if(/同意并登录|同意授权|授权并登录|同意并继续|一键绑定|绑定淘宝|绑定登录/.test(lt)){bind=cs[li];break;}}"
-    "for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
-    "if(lt.length<=6&&/^(立即登录|一键登录|登录|马上登录)$/.test(lt)){realLogin=cs[li];break;}}"
-    "if(bind){killDialog(bind.e);P('BIND GUIDE hidden (no login click, ev='+(window.__ucafLoggedIn||0)+')');cs=cands();}"
-    "if(realLogin&&!window.__ucafLoggedIn&&Date.now()-(window.__ucafLoginTried||0)>30000){doClick(realLogin.e,realLogin.t,'login');window.__ucafLoginTried=Date.now();P('REAL LOGIN click');return;}}"
+    // v4.6 根因修复：删掉 v4.4/v4.5 的「隐藏绑定引导层」整套逻辑（用户明确指出思路不对）。
+    // 弹窗不该出现——它是插件用写死种子 URL 绕过 UC 页面栈导致会话鉴权缺失的产物。
+    // 这里只做一次性诊断：若仍出现「同意并登录」，说明进入方式/URL 还有问题，打日志供定位，
+    // 既不隐藏也不点击（点它会触发登录失败，v4.3 日志实证）。
+    "if(isFarm()&&!window.__ucafAuthWarn){for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
+    "if(/同意并登录|同意授权|授权并登录|一键绑定|绑定淘宝/.test(lt)&&lt.length<=10){"
+    "window.__ucafAuthWarn=1;P('AUTH GUIDE PRESENT (bad entry URL/session, NOT hidden)');break;}}}"
     // v3.0：领取 > 跳过/返回 > 任务列表（按任务行去重后轮流点）
     "var claim=null,skip=null,ads=[],seen={};"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
@@ -968,11 +958,10 @@ static void ucEnsureFloatWindow(void) {
 
 #pragma mark - 模块6：跨任务轮转调度器（v2.3：农场↔元宝来回刷到都做完）
 
-// 用户提供的真实入口（初始种子；运行时优先用自学习到的当次完整 URL，避免一次性参数过期）
-static NSString * const kUCFarmSeed = @"https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&ds=bTkwBecAvUXRHgA%2FgdyAHbHsKfUwmwtMII%2BqPVdyoccDkg%3D%3D&dn=120450330441-32d4883b&fr=iphone&pf=44&bi=997";
-// v4.2：用户提供元宝页完整 URL（带 sign_wg/kps_wg/ut/pc/ds/mt 鉴权）。注意这些参数时效性，
-// 写死的种子仅作首次兜底；运行时 ucLearnTaskURLs 会自学习到当次新鲜完整 URL 并优先使用。
-static NSString * const kUCYuanbaoSeed = @"https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true&compass_params=name:uclitewelfarenew&uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtbd&ds=bTkwBecAvUXRHgA/gdyAHbHsKfUwmwtMII+qPVdyoccDkg%3D%3D&dn=120450330441-32d4883b&fr=iphone&pf=44&bi=997&ve=19.3.0.3121&ss=414x736&mi=iPhone9,2&bt=UC&bm=WWW&ni=bTkwBRk8Q+vQleqdLvZ9JGojtM7mZ1ry66Qde5SCtEs0nw+l&jb=2&la=zh-cn&up=s:iP4.X%7Cf:iphone%7Cm:iPhone%7Cb:apple&ut=AATMgJ79bqE6BRZ298BYFhH9vq1A4KVwbp5ALTmv8rYjBg%3D%3D&og=GR&pi=1242x2208&nt=2&nw=WIFI&pr=UCBrowser&mt=JpQBs1VLPM37HBKiiV6ImmKJa73V9TIK&bd=apple&pc=AASZtg30J6cEZGl0meB9hj0EMvk2gAaMNzGNpFt5/1Wr22xA78Fc2x/DJXA5FmlrHdzfbxMfvixRM5KGiiIPByJD&uc_biz_str=S:custom%7CC:full_screen%7COPT:IMMERSIVE@1&sign_wg=AASy3ggMbXVfHbtTwxOHUqE6RHuKbNvjYbxYCJwhHycyYJQ+itt/eawiHtU/f1xuzWw%3D&kps_wg=AATgTYKCN/yt1TntpzqrlChxw0UgKn0x0UjJHnsXAhDBpKFHDaVsdQ8xQjLQ8flFCFyaIfRPhjvUNDHRJz/f1i6yMGbHxGj2//P0i9JPyUrXXQ%3D%3D&vcode=1797672028374&entry=mingzhanshiyan&wf_container=1";
+// v4.6：删除全部写死种子 URL 常量（kUCFarmSeed / kUCYuanbaoSeed）。
+// 它们是弹「同意并登录」的根因：固定 ds/dn/fr/pf/bi、缺当次 ut/sign_wg/kps_wg/pc/mt，
+// 且用 loadRequest 硬塞会绕过 UC 页面栈与 URL 签名，服务端判 hasAuthorized=false。
+// 现在只用「本次会话可见页面自学习到的完整 URL」或 UC 首页「芭芭农场」正常入口。
 
 static NSString *ucLearnedFarmNorm = nil;   // 归一化农场 URL（稳定标识，防动态参数刷屏）
 static NSString *ucLearnedFarmFull = nil;    // 完整农场 URL（导航用，含新鲜参数）
@@ -1048,8 +1037,9 @@ static void ucNavToTask(NSString *tag) {
     NSInteger where = -1;
     WKWebView *wv = ucTaskWebView(&where);
     if (!wv) { UCLog(@"ROT nav skip: no task webview"); return; }
-    NSString *url = [tag isEqualToString:@"FARM"] ? (ucLearnedFarmFull ?: kUCFarmSeed)
-                                                   : (ucLearnedYuanbaoFull ?: kUCYuanbaoSeed);
+    // v4.6：只用「本次会话自学习到的完整 URL」，绝不用写死种子种子兜底（同样会缺当次鉴权参数弹绑定框）
+    NSString *url = [tag isEqualToString:@"FARM"] ? ucLearnedFarmFull : ucLearnedYuanbaoFull;
+    if (!url.length) { UCLog([NSString stringWithFormat:@"ROT nav skip %@: no learned fresh URL", tag]); return; }
     [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:url]]];
     ucLastNav = now;
     ucLastNavTag = tag;
@@ -1128,19 +1118,14 @@ static BOOL ucAutoOpenTaskPage(void) {
             return YES;
         }
     }
-    // 兜底：控件树里找不到入口时，只对「可见」的 UC 主首页 webview 做 loadRequest
-    if (ucAutoOpenTries < 3 && now - ucLastNav > kUCNavCooldown) {
-        for (WKWebView *wv in [allWebViews allObjects]) {
-            if (!UCWebViewVisible(wv)) continue;
-            NSString *u = wv.URL.absoluteString ?: @"";
-            if ([u rangeOfString:@"homepage.ucweb.iphone"].location != NSNotFound) {
-                [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kUCFarmSeed]]];
-                ucAutoOpenTries++; ucLastNav = now; ucLastNavTag = @"AUTO_FARM"; ucLastProgress = now;
-                UCLog(@"AUTO OPEN farm page (visible main webview fallback)");
-                return YES;
-            }
-        }
-    }
+    // v4.6 根因修复：彻底删掉「用写死种子 URL loadRequest」的兜底。
+    // 证据（v4.4/v4.5 日志）：09:59:05 `AUTO OPEN farm page (visible main webview fallback)`
+    // 把 kUCFarmSeed 硬塞进 loadRequest，绕过 UC 自己的页面栈/URL 签名机制；
+    // 该种子只有固定的 ds/dn/fr/pf/bi，缺当次会话的 ut/sign_wg/kps_wg/pc/mt，
+    // 服务端据 1.har 判 hasAuthorized=false → H5 弹「同意并登录/绑定淘宝」。
+    // 用户实测：手动从链接/首页图标进任务页不会弹这个框 → 差异就在进入方式与 URL，不在页面。
+    // 因此找不到首页图标时宁可等待重试（下次 pump 再点），绝不制造一次错误的导航。
+    if ((int)now % 10 < 2) UCLog(@"AUTO OPEN: waiting for 芭芭农场 homepage entry (no seed-URL fallback)");
     return NO;
 }
 // 由 pump（每2秒）调用。busy 锁防止异步回调交错污染状态。
@@ -1208,7 +1193,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.5 (native-tick watch timeout + real UIEvent tap + dialog fallback) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.6 (root-cause: no seed-URL navigation, no dialog hiding) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
