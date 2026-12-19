@@ -658,7 +658,10 @@ static NSString *UCInjectJS(void) {
     // v6.0：REENTER SAME 提到 watching 块之外，且不再要求 __ucafWatchStart。
     // v5.9 里它在 watching 块内，假完成先把 phase 置 idle → 永远进不去（日志 REENTER SAME=0）。
     // 原生点「跳过」推 __ucafAdClosed 后，无论 phase 是什么，都立刻重刷同一任务（用户机制：跳过→残忍离开→再进广告）。
-    "if(window.__ucafAdClosed&&Date.now()-window.__ucafAdClosed>1200&&window.__ucafCurKey){"
+    // v6.1：窗口 1.2s -> 30s。pump 2s 一次，且 __ucafAdClosed 被推给 20+ webview 各自消费，
+    // v6.0 日志 farm 页那次因时序错过 → REENTER SAME=0。放宽到 30s 保证下次 pump 必命中；
+    // 消费后立即清 __ucafAdClosed，不会重复重进。
+    "if(window.__ucafAdClosed&&Date.now()-window.__ucafAdClosed>800&&Date.now()-window.__ucafAdClosed<30000&&window.__ucafCurKey){"
     "var rk=window.__ucafCurKey;if(window.__ucafTried&&window.__ucafTried[rk]){window.__ucafTried[rk].t=0;window.__ucafTried[rk].n=0;}"
     "window.__ucafPhase='idle';window.__ucafWatchStart=0;window.__ucafAdClosed=0;window.__ucafTaskLast=0;"
     "P('AD CLOSED -> REENTER SAME '+String(rk||'').slice(0,20));return;}"
@@ -794,7 +797,11 @@ static NSString *UCInjectJS(void) {
     "function _hclick(e,cx,cy){try{var n=e;for(var d=0;d<5&&n;d++,n=n.parentElement){var ks=Object.keys(n);for(var i=0;i<ks.length;i++){var k=ks[i];"
     "if(k.indexOf('__reactProps$')===0||k.indexOf('__reactEventHandlers$')===0){var p=n[k];if(p&&typeof p.onClick==='function'){P('HCLICK reactProps '+String(e.innerText||'').slice(0,20));p.onClick(_hev(n,cx,cy));return 1;}}"
     "else if(k.indexOf('__reactInternalInstance$')===0||k.indexOf('__reactFiber$')===0){var f=n[k];var mp=f&&f.memoizedProps;if(mp&&typeof mp.onClick==='function'){P('HCLICK reactFiber '+String(e.innerText||'').slice(0,20));mp.onClick(_hev(n,cx,cy));return 1;}"
-    "if(f){for(var up=0;up<3&&f.return;up++,f=f.return){var pp=f.return.memoizedProps;if(pp&&typeof pp.onClick==='function'){P('HCLICK parentFiber');pp.onClick(_hev(n,cx,cy));return 1;}}}}"
+    // v6.1：parentFiber 向上找 3 层常点到容器/上一个任务的 onClick（v6.0 日志 13 次 parentFiber 仅 0 次真实完成，
+    // 6 次 reactFiber 有 1 次真实完成）。收紧为只找 1 层，且要求父节点文案与当前元素一致，避免点错任务。
+    "if(f&&f.return){var pp=f.return.memoizedProps;var pt=String(f.return.stateNode&&f.return.stateNode.innerText||'').replace(/\\s+/g,'').slice(0,12);"
+    "var et=String(e.innerText||'').replace(/\\s+/g,'').slice(0,12);"
+    "if(pp&&typeof pp.onClick==='function'&&pt&&pt===et){P('HCLICK parentFiber '+et);pp.onClick(_hev(n,cx,cy));return 1;}}}"
     "else if(k.indexOf('__rax')===0){var rp=n[k];if(rp&&typeof rp.onClick==='function'){P('HCLICK rax');rp.onClick(_hev(n,cx,cy));return 1;}}"
     "}}return 0;}catch(ex){P('hclickErr '+String(ex).slice(0,120));return 0;}}"
     // v5.0：通用网络探针（记录所有 farm.uc.cn 接口调用与返回，供下一版精确直调）
@@ -818,7 +825,7 @@ static NSString *UCInjectJS(void) {
     "try{var _wk=[];for(var _k in window){try{if(/uc|web|bridge|jsb|sign|windvane|prompt|ali|sg|security|message/i.test(_k)&&_k.indexOf('__ucaf')<0)_wk.push(_k);}catch(e){}}"
     "P('WINKEYS '+_wk.join(',').slice(0,500));}catch(e){}"
     "try{if(window.webkit&&window.webkit.messageHandlers){try{P('MSGHANDLERS '+Object.keys(window.webkit.messageHandlers).join(','));}catch(e){P('mhErr '+e);}}}catch(e){}"
-    "P('INSTALLED v5.9 '+location.href);"
+    "P('INSTALLED v6.1 '+location.href);"
     "})();";
 }
 
@@ -1999,7 +2006,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v6.0 (task-line filter + hard-complete + reenter same task) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v6.1 (reenter window + strict hclick + version) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
