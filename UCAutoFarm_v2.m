@@ -19,6 +19,11 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v5.5（2026-12-19）：【改用 UC 农场助力分享链接】用户提供真正的助力链接
+ *   `broccoli.uc.cn/apps/rdQllWtH2/routes/wgu3f05dw22o?...&inviteCode=Q1452399577&entry=farmbbzhong`。
+ *   该链接靠 sspi/ssmi/inviteCode 免登录（无 sign_wg/kps_wg，不会过期弹登录）——正是手动进不弹框的原因。
+ *   内置 URL 与示例 ucaf_url.txt 都换成它；UCIsFarmURL 扩展认 farmbbzhong/rdQllWtH2/inviteCode，
+ *   使助力链接被识别为农场任务页、进 scene=1 并跑任务循环。
  * v5.4（2026-12-19）：【导航目标改为 UC 农场任务页】v5.3 日志实证 URL 导航成功进任务页
  *   并跑通 ROUND 1/2/3（十几版来首次闭环），但进的是元宝页(walfare)。用户要求按农场任务页(ucfarm)做。
  *   把内置兜底 URL 从元宝换成农场种子；ucaf_url.txt/剪贴板仍优先（放新鲜的农场 URL 覆盖）。
@@ -147,7 +152,7 @@ static void UCResetLog(void) { fclose(fopen([UCLogPath() UTF8String], "w")); }
 // 注意：这是残缺种子（缺 sign_wg/kps_wg），可能弹「同意并登录」引导层，但 v5.3 日志证明
 // 引导层不挡任务循环（ROUND 1/2/3 照常完成）。真正新鲜 URL 请放 ucaf_url.txt 覆盖。
 static NSString *UCBuiltinTaskURL(void) {
-    return @"https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&ds=bTkwBecAvUXRHgA%2FgdyAHbHsKfUwmwtMII%2BqPVdyoccDkg%3D%3D&dn=120450330441-32d4883b&fr=iphone&pf=44&bi=997";
+    return @"https://broccoli.uc.cn/apps/rdQllWtH2/routes/wgu3f05dw22o?uc_param_str=ds&sspi=motr0ca5x0xm&ssmi=s9njy04wsz7t&inviteCode=Q1452399577&source=uc&entry=farmbbzhong";
 }
 // URL 文件位置：UC Documents/ucaf_url.txt（和日志同目录，Filza 可直接放/改）
 static NSString *UCURLFilePath(void) {
@@ -1491,7 +1496,11 @@ static NSInteger ucAutoOpenTries = 0;
 
 static BOOL UCIsFarmURL(NSString *u) {
     return u && ([u rangeOfString:@"ucfarm"].location != NSNotFound
-              || [u rangeOfString:@"routes/farm"].location != NSNotFound);
+              || [u rangeOfString:@"routes/farm"].location != NSNotFound
+              // v5.5：UC 农场助力分享链接（rdQllWtH2/wgu3f05dw22o/farmbbzhong/inviteCode）
+              || [u rangeOfString:@"farmbbzhong"].location != NSNotFound
+              || [u rangeOfString:@"rdQllWtH2"].location != NSNotFound
+              || [u rangeOfString:@"inviteCode"].location != NSNotFound);
 }
 static BOOL UCIsYuanbaoURL(NSString *u) {
     return u && ([u rangeOfString:@"walfare"].location != NSNotFound
@@ -1853,7 +1862,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.4 (dynamic task URL -> FARM page, file/clipboard/builtin) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.5 (UC farm invite link -> scene recognition + task loop) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
