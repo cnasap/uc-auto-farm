@@ -15,6 +15,7 @@
 // v2.2  加 BOOT/HB 心跳诊断日志（查是否 tick 在跑）；visit 跳过农场内部子任务；
 // v2.3  BOOT/HB 打印真实 location.href + title；isFarm 兜底放宽(解码URL/正则 baba farm)
 // v2.4  修 tick 前置 isFarm 拦截导致 doBoot 不执行；在夸克首页(m.quark.cn)自动跳转农场页；任务页浏览期间不跳转
+// v3.3  修农场->金币不跳转：去掉 qkaf_jumped 每日一次限制，改为每次页面加载只跳一次(A.jumpAt)；农场页 boot 时若今日已完成直接进 done 阶段3秒后跳福利中心；补 case done
 // v3.2  金币任务执行 v0：通过 webpack require 拿 1623.createTaskApi()，调 fetchTaskModule() dump 任务模块+任务清单(COIN TMOD/COIN tasks)，然后逐个用 api.trigger({taskId,phase:complete/award,target,entry})(H5 原版签名+baxia) 触发，记录 COIN TRIG 返回的 state/dayTimes/prizes；重复型任务按 dayTimes 循环(上限9次/任务)
 // v3.1  金币探针改进：用 webpack require 的 r.m(模块工厂表) 而非 r.c 枚举，按工厂源码含 welfare/v5|vault|signin|task_action 过滤后 require 并列出导出名+标签(TRIGGER/SIGNIN/VAULT/RESOURCE/HOME/TASK_ACTION)；H5F URL 日志加长到 620 字符
 // v3.0  融合探针：农场跑完自动跳福利中心(金币任务页)，该页上嗅探 welfare/diamond/coral 全部请求并 dump webpack 模块里含 welfare/v5 的导出函数(COIN exports 行，供 v3.1 调 H5 自身模块)；广告/视频等带 dayTimes 的任务统一循环 complete 直到 target(上限15次/任务)
@@ -414,6 +415,7 @@ static NSString *QKInjectJS(void) {
     @"}}catch(e){}return '';}\n"
     @"function doBoot(){\n"
     @"if(isCoin()){A.phase='coin';P('COIN page -> switch coin probe');return;}\n"
+    @"if(isFarm()&&lsGet('qkaf_done_day','')===todayStr()){A.phase='done';P('FARM already done today -> auto coin');return;}\n"
     @"if(!A.bootLogged){A.bootLogged=1;P('BOOT url='+String(location.href||'').slice(0,150)+' title='+String((typeof document!=='undefined'&&document.title)||'').slice(0,24)+' farm='+isFarm()+' doneDay='+lsGet('qkaf_done_day',''));}\n"
     @"if(!isFarm()){\n"
     @"if(parseInt(lsGet('qkaf_back_at','0'),10)>0||hasNameBack()){A.uiMsg='任务页浏览中…';return;}\n"
@@ -521,13 +523,14 @@ static NSString *QKInjectJS(void) {
     @"P('VISIT none left');\n"
     @"nextPhase('done');\n"
     @"}\n"
-    @"function doDone(){if(A.uiMsg!=='今日已完成'){A.uiMsg='今日已完成';}lsSet('qkaf_done_day',todayStr());P('ALL DONE waterOk='+A.waterOk+' compOk='+A.compOk+'/'+A.compFail+' claimOk='+A.claimOk+'/'+A.claimFail);A.busy=1;\n"
-    @"if(lsGet('qkaf_jump_coin','1')!=='0'&&lsGet('qkaf_jumped','')!==todayStr()){lsSet('qkaf_jumped',todayStr());P('FARM done -> jump COIN page in 3s');setTimeout(function(){try{location.href=COIN_URL;}catch(e){}},3000);}}\n"
+    @"function doDone(){if(A.uiMsg!=='今日已完成'){A.uiMsg='今日已完成';}lsSet('qkaf_done_day',todayStr());\n"
+    @"if(!A.doneLogged){A.doneLogged=1;P('ALL DONE waterOk='+A.waterOk+' compOk='+A.compOk+'/'+A.compFail+' claimOk='+A.claimOk+'/'+A.claimFail);}\n"
+    @"if(!A.jumpAt&&lsGet('qkaf_jump_coin','1')!=='0'){A.jumpAt=Date.now();P('FARM done -> jump COIN page in 3s');setTimeout(function(){try{location.href=COIN_URL;}catch(e){}},3000);}}\n"
     @"window.__qkafSetEnabled=function(v){v=v?1:0;if(window.__qkafEnabled===v){return;}window.__qkafEnabled=v;P('EN='+v);};\n"
     @"window.__qkafReset=function(){P('RESET');A.phase='boot';A.tick=0;A.busy=0;A.tCur=0;A.cCur=0;A.todo=[];A.claim=[];A.allTasks=[];A.uiTasks=[];A.uiMsg='';A.waterOk=0;A.compOk=0;A.compFail=0;A.claimOk=0;A.claimFail=0;A.waterFail=0;lsDel('qkaf_done_day');lsDel('qkaf_visited');};\n"
     @"window.__qkafUI=function(){try{\n"
     @"if(!isFarm()){return '';}\n"
-    @"var s='夸克农场 v3.2 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
+    @"var s='夸克农场 v3.3 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
     @"s+='阶段: '+A.phase+'\\n';\n"
     @"s+='剩余施肥: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
     @"s+='浇水: '+A.waterOk+'  完成: '+A.compOk+'/'+A.compFail+'  领奖: '+A.claimOk+'/'+A.claimFail+'\\n';\n"
@@ -554,9 +557,10 @@ static NSString *QKInjectJS(void) {
     @"case 'drawgift':doDrawGift();break;\n"
     @"case 'visit':doVisit();break;\n"
     @"case 'coin':doCoin();break;\n"
+    @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('QKAutoFarm v3.2 JS installed');\n"
+    @"P('QKAutoFarm v3.3 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -624,7 +628,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v3.2 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v3.3 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
