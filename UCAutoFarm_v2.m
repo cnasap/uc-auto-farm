@@ -8,6 +8,17 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v4.9（2026-12-19）：【真实触摸上场 + 「我的」页状态机 + 通用入口发现】
+ *   v4.8 日志：`NATIVE OPEN MINE TAB '我的' class=UCToolBarNormalBusinessButton ok=1 mode=0`
+ *   每 16 秒出现一次，但 `NATIVE TEXTS [56]` 始终是首页频道标签、`WEBVIEW URLS` 始终
+ *   homepage.ucweb.iphone → **sendActionsForControlEvents 触发了 action 却没切页**，不是找不到入口。
+ *   且 v4.8 修好的 UIEvent KVC 使真触摸可用，但 `ok=1` 就 return，ucSyntheticTapOn 一次都没调用过。
+ *   ① 点击链重排：ucSyntheticTapOn 真实触摸优先，成功即停（避免 tab 被点两次 toggle 回首页）；
+ *      失败才依次 ucTapControlActions(遍历所有事件的所有 target-action) / 手势 / a11y / sendActions。
+ *   ② ucKVCSet 对不合规 key 打一次性诊断 `NATIVE KVC unavailable UIEvent._xxx`，确认 event 是否完整。
+ *   ③ ucDumpNativeTexts 改扫所有可见 window、上限 120、带 ==W<n>== 标记（v4.8 只扫 keyWindow）。
+ *   ④ 新增 ucTapTaskEntryInView 关键词正则通用入口发现 + ucMinePageEvidence 判定「我的」页；
+ *      onMine 时绝不点「我的」tab（防 toggle），只扫入口；tab 冷却 25s、坐标兜底 30s。
  * v4.8（2026-12-19）：【修两个底层真 bug + 按用户线索改走「我的」tab】
  *   用户线索：「农场和金币任务页面在我的页面里面」→ 入口根本不在首页快捷入口里。
  *   v4.7 日志：`DOM>> HOME=1 ... CAND=0`（首页 webview 无任何 cands 元素），
@@ -602,7 +613,45 @@ static void ucNotifyNativeSkip(NSString *txt) {
 // 全部没执行，ucSyntheticTapOn / ucSyntheticTapAtWindowPoint 从未真正投递过任何触摸。
 // UIEventTypeTouches == 0，UIEvent 默认 type 就是 0，故该 key 失败也不影响。
 static void ucKVCSet(id obj, id val, NSString *key) {
-    @try { [obj setValue:val forKey:key]; } @catch (NSException *e) {}
+    @try { [obj setValue:val forKey:key]; }
+    @catch (NSException *e) {
+        // v4.9：把不合规的 key 打出来（一次性），才能判断 UIEvent 的 _touches 是否真的设上去了。
+        static NSMutableSet *seen = nil;
+        if (!seen) seen = [NSMutableSet set];
+        NSString *tag = [NSString stringWithFormat:@"%@.%@", NSStringFromClass([obj class]), key];
+        if (![seen containsObject:tag]) {
+            [seen addObject:tag];
+            UCLog([NSString stringWithFormat:@"NATIVE KVC unavailable %@", tag]);
+        }
+    }
+}
+// v4.9：遍历 UIControl 所有控制事件的所有 target-action 并逐个调用。
+// UC 自定义 tab 按钮 UCToolBarNormalBusinessButton 的 action 可能绑在 TouchDown/ValueChanged，
+// 只发 UIControlEventTouchUpInside 会「ok=1 但页面不切」（v4.8 日志实证）。
+static BOOL ucTapControlActions(UIView *v) {
+    if (![v isKindOfClass:[UIControl class]]) return NO;
+    UIControl *c = (UIControl *)v;
+    BOOL any = NO;
+    UIControlEvents evs[] = {UIControlEventTouchDown, UIControlEventTouchUpInside,
+                             UIControlEventValueChanged, UIControlEventTouchUpOutside};
+    for (int i = 0; i < 4; i++) {
+        for (id tgt in c.allTargets) {
+            NSArray *acts = [c actionsForTarget:tgt forControlEvent:evs[i]];
+            for (NSString *selStr in acts) {
+                SEL sel = NSSelectorFromString(selStr);
+                if (!sel || ![tgt respondsToSelector:sel]) continue;
+                @try {
+                    // action 常见两种签名：(sender) / (sender, event)
+                    NSUInteger nargs = [[tgt methodSignatureForSelector:sel] numberOfArguments];
+                    if (nargs >= 4) ((void (*)(id, SEL, id, id))objc_msgSend)(tgt, sel, c, nil);
+                    else            ((void (*)(id, SEL, id))objc_msgSend)(tgt, sel, c);
+                    any = YES;
+                } @catch (NSException *e) {}
+            }
+        }
+    }
+    if (any) UCLog([NSString stringWithFormat:@"NATIVE CTRL ACTIONS fired class=%@", NSStringFromClass([v class])]);
+    return any;
 }
 // v3.6：合成真实触摸事件——唯一能点动非 UIControl 元素的方式。
 // 日志实证：「残忍离开」是纯 UILabel(a11y=0)、首页「芭芭农场」是 UCHomeFameSiteElement(ok=0)，
@@ -1145,7 +1194,7 @@ static BOOL ucFireGestureOn(UIView *v) {
 // v4.8：原生控件树文本快照。之前全靠猜入口文案，日志里看不到「我的」页到底有哪些可点元素；
 // 每 10 秒打一次、内容变化才输出，便于按真实文案定位入口。
 static void ucCollectNativeTexts(UIView *v, NSMutableArray *out, int depth) {
-    if (!v || v.hidden || v.alpha < 0.01 || out.count >= 60 || depth > 24) return;
+    if (!v || v.hidden || v.alpha < 0.01 || out.count >= 120 || depth > 24) return;
     NSString *t = ucNativeLabelText(v);
     if (t.length <= 30) {
         NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -1158,10 +1207,15 @@ static void ucDumpNativeTexts(void) {
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
     if (now - last < 10.0) return;
     last = now;
-    UIWindow *win = [UIApplication sharedApplication].keyWindow;
-    if (!win) return;
+    // v4.9：扫所有可见 window（v4.8 只扫 keyWindow，「我的」页若在另一个 window 完全看不到）
     NSMutableArray *a = [NSMutableArray array];
-    ucCollectNativeTexts(win, a, 0);
+    int wi = 0;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden) continue;
+        [a addObject:[NSString stringWithFormat:@"==W%d %@==", wi++, NSStringFromClass([w class])]];
+        ucCollectNativeTexts(w, a, 0);
+    }
+    if (!a.count) return;
     NSString *snap = [a componentsJoinedByString:@" , "];
     static NSString *prev = nil;
     if ([snap isEqualToString:prev]) return;
@@ -1181,21 +1235,27 @@ static BOOL ucTapTextInViewMode(UIView *v, NSString *target, NSString *tag, int 
         if (trim.length) hit = (mode == 0) ? [trim isEqualToString:target]
                                            : ([trim rangeOfString:target].location != NSNotFound);
         if (hit) {
-            BOOL ok = NO;
-            UIView *cur = v;
-            for (int i = 0; i < 16 && cur; i++) {
-                if ([cur isKindOfClass:[UIControl class]]) {
-                    [(UIControl *)cur sendActionsForControlEvents:UIControlEventTouchUpInside];
-                    ok = YES; break;
-                }
-                cur = cur.superview;
-            }
+            // v4.9 点击链重排：真实触摸优先（v4.8 修好 UIEvent KVC 后首次真正启用）。
+            // v4.8 日志 `NATIVE OPEN MINE TAB '我的' class=UCToolBarNormalBusinessButton ok=1`
+            // 但控件树始终是首页 → sendActionsForControlEvents 触发了 action 却没切页，不能再当首选。
+            // 真触摸成功就不再补其它方式，避免 tab 被点两次 toggle 回首页。
+            BOOL real = ucSyntheticTapOn(v);
+            BOOL ok = real;
+            if (!ok) ok = ucTapControlActions(v);      // 遍历所有事件的所有 target-action
             if (!ok) ok = ucFireGestureOn(v);
             if (!ok) ok = [v accessibilityActivate];
-            // v3.6：首页「芭芭农场」入口 UCHomeFameSiteElement 三种方式都点不动，用合成真实触摸兜底
-            if (!ok) ok = ucSyntheticTapOn(v);
-            UCLog([NSString stringWithFormat:@"NATIVE %@ '%@' class=%@ ok=%d mode=%d",
-                   tag, trim, NSStringFromClass([v class]), ok, mode]);
+            if (!ok) {
+                UIView *cur = v;
+                for (int i = 0; i < 16 && cur; i++) {
+                    if ([cur isKindOfClass:[UIControl class]]) {
+                        [(UIControl *)cur sendActionsForControlEvents:UIControlEventTouchUpInside];
+                        ok = YES; break;
+                    }
+                    cur = cur.superview;
+                }
+            }
+            UCLog([NSString stringWithFormat:@"NATIVE %@ '%@' class=%@ ok=%d real=%d mode=%d",
+                   tag, trim, NSStringFromClass([v class]), ok, real, mode]);
             return YES;   // 命中即返回，避免同名父/子控件被重复点
         }
     }
@@ -1216,6 +1276,52 @@ static NSArray<NSString *> *UCTaskEntryWords(void) {
     return @[@"芭芭农场", @"金币任务", @"金币中心", @"领金币", @"赚金币",
              @"集元宝", @"领元宝", @"农场", @"金币"];
 }
+// v4.9：不依赖固定文案表的通用入口发现。用户说入口在「我的」页，但真实文案未知，
+// 用关键词正则扫整个控件树，命中可见的短文本就点（同样优先真实触摸）。
+static NSArray<NSString *> *UCTaskEntryPatterns(void) {
+    return @[@"芭芭农场", @"农场", @"金币", @"元宝", @"任务", @"领肥料",
+             @"集肥料", @"做任务", @"签到领", @"领现金", @"赚金币"];
+}
+static BOOL ucTapTaskEntryInView(UIView *v, NSString *tag) {
+    if (!v || v.hidden || v.alpha < 0.01) return NO;
+    NSString *t = ucNativeLabelText(v);
+    if (t.length <= 16) {
+        NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (trim.length) {
+            for (NSString *p in UCTaskEntryPatterns()) {
+                if ([trim rangeOfString:p].location == NSNotFound) continue;
+                BOOL real = ucSyntheticTapOn(v);
+                BOOL ok = real;
+                if (!ok) ok = ucTapControlActions(v);
+                if (!ok) ok = ucFireGestureOn(v);
+                if (!ok) ok = [v accessibilityActivate];
+                UCLog([NSString stringWithFormat:@"NATIVE %@ '%@' class=%@ ok=%d real=%d",
+                       tag, trim, NSStringFromClass([v class]), ok, real]);
+                return YES;
+            }
+        }
+    }
+    for (UIView *s in v.subviews) if (ucTapTaskEntryInView(s, tag)) return YES;
+    return NO;
+}
+// v4.9：判断当前是否已在「我的」页。v4.8 每 16 秒重复点一次「我的」tab，若真触摸生效
+// 会把页面在首页/我的之间来回 toggle；已在我的页时必须停止点 tab，只扫任务入口。
+static NSInteger ucMinePageEvidence(void) {
+    NSMutableArray *a = [NSMutableArray array];
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden) continue;
+        ucCollectNativeTexts(w, a, 0);
+    }
+    NSArray *feats = @[@"金币", @"签到", @"任务", @"收藏", @"历史", @"下载",
+                       @"我的资产", @"会员", @"积分", @"书城", @"钱包", @"权益"];
+    NSInteger n = 0;
+    for (NSString *s in a) {
+        for (NSString *f in feats) {
+            if ([s rangeOfString:f].location != NSNotFound) { n++; break; }
+        }
+    }
+    return n;
+}
 static BOOL ucAutoOpenTaskPage(void) {
     if (!ucafEnabled || ucRotStopped) return NO;
     BOOL needResume = ucRotPaused;
@@ -1223,9 +1329,13 @@ static BOOL ucAutoOpenTaskPage(void) {
     if (ucAutoOpenAt == 0) ucAutoOpenAt = now + 4.0;   // 等首页渲染出快捷入口
     if (now < ucAutoOpenAt) return NO;
     if (now - ucLastHomeTap < 12.0) return NO;         // 点击冷却，留时间给 UC 开页
+    // v4.9：先判是否已在「我的」页（控件树特征词 >=2），在则绝不点 tab，避免来回 toggle。
+    NSInteger ev = ucMinePageEvidence();
+    BOOL onMine = ev >= 2;
+    if ((int)now % 10 < 2) UCLog([NSString stringWithFormat:@"AUTO OPEN: mineEvidence=%ld onMine=%d", (long)ev, onMine]);
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
         if (w.hidden) continue;
-        // ① 已经在「我的」页（或任意页面）→ 优先点任务入口
+        // ① 任务入口固定词表（精确优先 + 包含兜底）
         for (NSString *word in UCTaskEntryWords()) {
             if (ucTapTextInView(w, word, @"OPEN TASK ENTRY")) {
                 ucLastHomeTap = now; ucAutoOpenTries++; ucLastProgress = now;
@@ -1233,17 +1343,21 @@ static BOOL ucAutoOpenTaskPage(void) {
                 return YES;
             }
         }
-        // ② 没入口 → 先点底部「我的」tab（只做精确匹配，避免误点「我的收藏」）
-        if (now - ucLastMineTap > 15.0 &&
+        // ② 在「我的」页时用关键词正则做通用入口发现（真实文案未知也能命中）
+        if (onMine && ucTapTaskEntryInView(w, @"OPEN TASK ENTRY (pattern)")) {
+            ucLastHomeTap = now; ucAutoOpenTries++; ucLastProgress = now;
+            return YES;
+        }
+        // ③ 不在「我的」页 → 精确点底部「我的」tab，冷却拉长到 25 秒防 toggle
+        if (!onMine && now - ucLastMineTap > 25.0 &&
             ucTapTextInViewMode(w, @"我的", @"OPEN MINE TAB", 0)) {
             ucLastMineTap = now; ucLastProgress = now;
             UCLog(@"AUTO OPEN: tapped 我的 tab, waiting for 我的 page");
             return YES;
         }
     }
-    // ③ 控件树里连「我的」都扫不到（UC 自定义 tabbar 无文字）→ 坐标兜底点底部最右 tab。
-    // 只在 v4.8 修好 UIEvent 后才有意义；20 秒冷却避免连点。
-    if (now - ucLastMineTap > 20.0) {
+    // ④ 控件树里连「我的」都扫不到 → 坐标兜底点底部最右 tab（30 秒冷却）
+    if (!onMine && now - ucLastMineTap > 30.0) {
         UIWindow *win = [UIApplication sharedApplication].keyWindow;
         if (win) {
             CGFloat bottom = win.safeAreaInsets.bottom;
@@ -1261,7 +1375,7 @@ static BOOL ucAutoOpenTaskPage(void) {
     // 用户实测：手动从链接/首页图标进任务页不会弹这个框 → 差异就在进入方式与 URL，不在页面。
     // 因此找不到首页图标时宁可等待重试（下次 pump 再点），绝不制造一次错误的导航。
     // v4.7：原生控件树找不到标签属正常（首页是 H5），入口点击由 JS homeEntry() 负责，日志不再误报"等待"。
-    if ((int)now % 10 < 2) UCLog(@"AUTO OPEN: no 我的/task entry label (see NATIVE TEXTS)");
+    if ((int)now % 10 < 2) UCLog(@"AUTO OPEN: no task entry label (see NATIVE TEXTS)");
     return NO;
 }
 // 由 pump（每2秒）调用。busy 锁防止异步回调交错污染状态。
@@ -1329,7 +1443,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.8 (mine-tab entry chain + UIEvent KVC fix + native text dump) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.9 (real-touch first + mine-page state + generic entry discovery) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
