@@ -439,6 +439,8 @@ static NSString *UCInjectJS(void) {
     "e.dispatchEvent(ev);ok=1;}}catch(_e2){P('touchErrInit '+_e2);}}"
     "return ok;}catch(_e){P('touchErr '+_e);return 0;}}"
     "function doClick(e,t,phase){try{var nw=Date.now();if(window.__ucafClicked[t]&&nw-window.__ucafClicked[t]<8000)return;window.__ucafClicked[t]=nw;"
+    // v5.0：先尝试直接调用框架挂的 onClick 处理器（AntForestPort 式：直接触达业务函数，绕开 isTrusted=false）
+    "if(window.__ucafUseHclick!==0){try{if(typeof _hclick==='function'&&_hclick(e)){P('CLICK['+phase+'] '+t+' via=handler');return;}}catch(_he){}}"
     "var r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
     // v4.5：合成事件 isTrusted=false，UC H5 任务按钮不认（v4.4 日志 CLICK[ad] touch=1/1 后广告没真正起）。
     // 把 CSS 坐标+viewport 尺寸入队，由主线程 NSTimer 的 pump 取回后用真实 UIEvent 补点。
@@ -526,6 +528,9 @@ static NSString *UCInjectJS(void) {
     "window.__ucafPhase='watching';window.__ucafNativeSkip=0;window.__ucafWatchStart=Date.now();"
     "window.__ucafAdSig=(body.match(/\\d+\\/\\d+/g)||[]).join(',');"
     "doClick(pick.e,pick.k,'ad');return;}"
+    // v5.0：API 直调施肥（不等 UI），页面就绪后由 tick 驱动，每次 1 发
+    "if(isFarm()&&window.__ucafPageReady&&window.__ucafEnabled!==0){try{window.__ucafApiTick&&window.__ucafApiTick();"
+    "if(!window.__ucafTaskTried&&window.__ucafTickN>window.__ucafWaitTicks+3){window.__ucafTaskTried=1;window.__ucafTaskProbe&&window.__ucafTaskProbe();}}catch(e){P('apiTickErr '+String(e).slice(0,80));}}"
     "}catch(e){P('tickErr '+e);}};"
     // v4.4：H5 层禁止跳转外部 APP（开关开时才拦）。拦两类：①捕获阶段拦 <a href=自定义scheme>；
     // ②hook location.assign/replace 与 iframe.src 赋值。只拦非 http(s)/非白名单的 custom scheme。
@@ -549,17 +554,83 @@ static NSString *UCInjectJS(void) {
     "if(isHome()&&(window.__ucafTickN||0)%10!==0)return '';"
     "var a=['HOME='+(isHome()?1:0),'URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cands().length];"
     "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push((isHome()?'H['+i+']':'EL['+i+']')+'='+cs[i].t);return a.join('\\n');};"
-    // v3.7 PROBE：hook XHR/fetch，抓 triggerTask 请求的调用栈 + sign，用于定位页面自己的完成函数（B 路线）
+    // ===== v5.0：AntForestPort 式「API 直调」模块 =====
+    // 思路：不依赖合成点击，直接用页面同源 fetch 调 farm.uc.cn 接口（kps 取自页面 URL 的 kps_wg）。
+    "window.__ucafApi={busy:0,done:0,stop:'',left:-1,happy:-1,cost:-1,homeDone:0,waterOk:0,waterFail:0,dayN:0,lastT:0,taskTried:0};"
+    "function _q(){try{return new URLSearchParams(location.search);}catch(e){return null;}}"
+    "function _kps(){var q=_q();return q?(q.get('kps_wg')||q.get('kps')||''):'';}"
+    "function _uuid(){try{if(window.crypto&&crypto.randomUUID)return crypto.randomUUID();}catch(e){}"
+    "return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,function(c){var r=Math.random()*16|0;var v=c==='x'?r:(r&0x3|0x8);return v.toString(16);});}"
+    "function _common(){var q=_q(),o={};var ks=['uc_param_str','ds','dn','fr','pf','bi','ve','ss','mi','bt','bm','ni','la','up','ut','og','pi','nt','nw','pr','mt','pc'];"
+    "for(var i=0;i<ks.length;i++){var v=q&&q.get(ks[i]);if(v)o[ks[i]]=v;}"
+    "if(!o.fr)o.fr='iphone';if(!o.pf)o.pf='44';if(!o.bi)o.bi='997';if(!o.bt)o.bt='UC';if(!o.bm)o.bm='WWW';return o;}"
+    "function _apiUrl(path){var c=_common();var p=['__t='+Date.now(),'entry=main_site','requestId='+_uuid(),'appId=uc_baba_farm_task','fve=1.6.101','kps='+encodeURIComponent(_kps())];"
+    "for(var k in c){if(c.hasOwnProperty(k))p.push(k+'='+encodeURIComponent(c[k]));}"
+    "return 'https://farm.uc.cn'+path+'?'+p.join('&');}"
+    "function _api(method,path,body,cb){if(!window.fetch){cb&&cb('NO_FETCH',null);return;}"
+    "var opt={method:method,credentials:'include',headers:{'Content-Type':'application/json','Accept':'*/*'}};"
+    "if(body!=null)opt.body=JSON.stringify(body);"
+    "window.fetch(_apiUrl(path),opt).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}"
+    "P('API '+method+' '+path+' -> '+r.status+' '+(j?(j.success+'/'+(j.code||'')+'/'+(j.msg||'')):String(t).slice(0,140)));"
+    "cb&&cb(null,j||t);});}).catch(function(e){P('API '+method+' '+path+' ERR '+String(e).slice(0,120));cb&&cb(String(e),null);});}"
+    "window.__ucafApiTick=function(){var A=window.__ucafApi;if(A.busy||A.done||A.stop)return;"
+    "var today=new Date().toDateString();var sv={d:today,n:0};"
+    "try{var raw=localStorage.getItem('ucaf_water_day');if(raw){var o=JSON.parse(raw);if(o&&o.d===today)sv=o;}}catch(e){}"
+    "A.dayN=sv.n||0;"
+    "if(A.dayN>=200){A.done=1;P('WATER skip: today already '+A.dayN);return;}"
+    "if(!_kps()){A.stop='NO_KPS';P('WATER stop: no kps in url');return;}"
+    "if(!A.homeDone){A.busy=1;_api('GET','/home',null,function(err,j){A.busy=0;"
+    "if(j&&j.data){var acc=((j.data.gameInfo||{}).accountInfo)||{};A.left=(typeof acc.wateringLeftTimes==='number')?acc.wateringLeftTimes:-1;A.happy=(typeof acc.happyPoint==='number')?acc.happyPoint:-1;A.cost=(typeof acc.wateringCost==='number')?acc.wateringCost:-1;A.homeDone=1;"
+    "P('WATER home left='+A.left+' happy='+A.happy+' cost='+A.cost);}"
+    "else{A.stop='HOME_FAIL '+((j&&j.code)||err||'');P('WATER stop: /home failed '+A.stop);}});return;}"
+    "if(A.left===0){A.stop='NO_TIMES';P('WATER stop: wateringLeftTimes=0');return;}"
+    "if(A.happy>=0&&A.cost>0&&A.happy<A.cost){A.stop='NO_FERT';P('WATER stop: happyPoint '+A.happy+' < cost '+A.cost);return;}"
+    "if(Date.now()-A.lastT<1400+Math.random()*1400)return;"
+    "A.busy=1;A.lastT=Date.now();"
+    "_api('POST','/watering',{kps:_kps(),appId:'uc_baba_farm_task',requestId:_uuid()},function(err,j){A.busy=0;"
+    "if(j&&j.success){A.waterOk++;A.dayN++;try{localStorage.setItem('ucaf_water_day',JSON.stringify({d:today,n:A.dayN}));}catch(e){}"
+    "var acc=null;try{acc=((j.data||{}).gameInfo||{}).accountInfo||null;}catch(e){}"
+    "if(acc&&typeof acc.wateringLeftTimes==='number')A.left=acc.wateringLeftTimes;else if(A.left>0)A.left--;"
+    "if(acc&&typeof acc.happyPoint==='number')A.happy=acc.happyPoint;else if(A.happy>=0&&A.cost>0)A.happy-=A.cost;"
+    "if(acc&&typeof acc.wateringCost==='number')A.cost=acc.wateringCost;"
+    "P('WATER ok #'+A.waterOk+' today='+A.dayN+' left='+A.left+' happy='+A.happy);}"
+    "else{var code=(j&&j.code)||'';A.waterFail++;A.stop='WATER_FAIL '+code+' '+((j&&j.msg)||err||'');P('WATER stop after ok='+A.waterOk+' fail='+A.waterFail+' :: '+A.stop);}"
+    "});};"
+    // 任务列表直查 + 领取/完成尝试（需要 sign，先打日志确认接口返回）
+    "window.__ucafTaskProbe=function(){var A=window.__ucafApi;if(A.taskBusy)return;A.taskBusy=1;"
+    "_api('GET','/task/queryTaskList',null,function(err,j){A.taskBusy=0;if(!j||!j.data){P('TASKS probe fail '+(err||''));return;}"
+    "var vs=j.data.values||[];var st={};var pend=[];for(var i=0;i<vs.length;i++){var s=String(vs[i].state);st[s]=(st[s]||0)+1;"
+    "if(vs[i].state===7||vs[i].state===2||vs[i].needReceive===true&&vs[i].state>=2)pend.push(vs[i]);}"
+    "var ss=[];for(var k in st)ss.push(k+':'+st[k]);"
+    "P('TASKS n='+vs.length+' states='+ss.join(',')+' claimable='+pend.length);"
+    "for(var q=0;q<pend.length&&q<3;q++){var t=pend[q];P('TASK claim try id='+t.id+' st='+t.state+' '+String(t.name||'').slice(0,20));"
+    "(function(tt){_api('POST','/task/triggerTask',{kps:_kps(),appId:'uc_baba_farm_task',taskId:tt.id,type:'award',requestId:_uuid(),salt:'sy5th908xb9bmgiz2ssy0cykzezkq1jf'},function(e2,j2){P('TASK claim resp id='+tt.id+' '+(j2?((j2.success)+'/'+(j2.code||'')+'/'+(j2.msg||'')):e2));});})(t);}"
+    "});};"
+    // v5.0：框架事件处理器直调（React/Rax props 上的 onClick），绕开 isTrusted=false 的限制
+    "function _hclick(e){try{var n=e;for(var d=0;d<4&&n;d++,n=n.parentElement){var ks=Object.keys(n);for(var i=0;i<ks.length;i++){var k=ks[i];"
+    "if(k.indexOf('__reactProps$')===0||k.indexOf('__reactEventHandlers$')===0){var p=n[k];if(p&&typeof p.onClick==='function'){P('HCLICK reactProps');p.onClick({stopPropagation:function(){},preventDefault:function(){},target:n,currentTarget:n,nativeEvent:{}});return 1;}}"
+    "else if(k.indexOf('__reactInternalInstance$')===0||k.indexOf('__reactFiber$')===0){var mp=n[k]&&n[k].memoizedProps;if(mp&&typeof mp.onClick==='function'){P('HCLICK reactFiber');mp.onClick({stopPropagation:function(){},preventDefault:function(){},target:n,currentTarget:n,nativeEvent:{}});return 1;}}"
+    "else if(k.indexOf('__rax')===0){var rp=n[k];if(rp&&typeof rp.onClick==='function'){P('HCLICK rax');rp.onClick({stopPropagation:function(){},preventDefault:function(){}});return 1;}}"
+    "}}return 0;}catch(ex){P('hclickErr '+String(ex).slice(0,120));return 0;}}"
+    // v5.0：通用网络探针（记录所有 farm.uc.cn 接口调用与返回，供下一版精确直调）
     "try{var _open=XMLHttpRequest.prototype.open,_send=XMLHttpRequest.prototype.send;"
-    "XMLHttpRequest.prototype.open=function(m,u){try{this.__u=String(u||'');}catch(e){}return _open.apply(this,arguments);};"
-    "XMLHttpRequest.prototype.send=function(b){try{if(this.__u&&this.__u.indexOf('triggerTask')>=0){"
-    "P('HOOK xhr triggerTask body='+String(b||'').slice(0,500));"
-    "P('HOOK xhr stack='+String(new Error().stack||'').slice(0,1200));}}catch(e){}return _send.apply(this,arguments);};"
+    "XMLHttpRequest.prototype.open=function(m,u){try{this.__u=String(u||'');this.__m=m;}catch(e){}return _open.apply(this,arguments);};"
+    "XMLHttpRequest.prototype.send=function(b){try{var u=this.__u||'';var hit=(u.indexOf('farm.uc.cn')>=0||u.indexOf('triggerTask')>=0);"
+    "if(hit){if(window.__ucafNetN===undefined)window.__ucafNetN=0;var path=u.replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];"
+    "if(window.__ucafNetN<100){window.__ucafNetN++;P('NET xhr '+this.__m+' '+path+' body='+String(b||'').slice(0,260));}"
+    "var _x=this;_x.addEventListener('load',function(){if(window.__ucafNetN<100){window.__ucafNetN++;var tt='';try{tt=String(_x.responseText||'').slice(0,200);}catch(e){}P('NET xhr <- '+path+' '+_x.status+' '+tt);}});}}catch(e){}"
+    "return _send.apply(this,arguments);};"
     "if(window.fetch){var _f=window.fetch;window.fetch=function(u,o){try{var us=String((u&&u.url)||u||'');"
-    "if(us.indexOf('triggerTask')>=0){P('HOOK fetch body='+String((o&&o.body)||'').slice(0,500));"
-    "P('HOOK fetch stack='+String(new Error().stack||'').slice(0,1200));}}catch(e){}return _f.apply(this,arguments);};}"
-    "P('PROBE hook installed');}catch(e){P('probeErr '+e);}"
-    "P('INSTALLED v2 '+location.href);"
+    "if(us.indexOf('farm.uc.cn')>=0||us.indexOf('triggerTask')>=0){if(window.__ucafNetN===undefined)window.__ucafNetN=0;var p2=us.replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];"
+    "if(window.__ucafNetN<100){window.__ucafNetN++;P('NET fetch '+((o&&o.method)||'GET')+' '+p2+' body='+String((o&&o.body)||'').slice(0,260));}"
+    "var pr=_f.apply(this,arguments);try{pr.then(function(r){try{r.clone().text().then(function(tx){if(window.__ucafNetN<100){window.__ucafNetN++;P('NET fetch <- '+p2+' '+r.status+' '+String(tx).slice(0,200));}});}catch(e){}});}catch(e){}return pr;}}catch(e){}"
+    "return _f.apply(this,arguments);};}"
+    "P('NET logger installed');}catch(e){P('netlogErr '+e);}"
+    // v5.0：window 桥/框架线索（找 UC 的 js bridge / sign 通道）
+    "try{var _wk=[];for(var _k in window){try{if(/uc|web|bridge|jsb|sign|windvane|prompt|ali|sg|security|message/i.test(_k)&&_k.indexOf('__ucaf')<0)_wk.push(_k);}catch(e){}}"
+    "P('WINKEYS '+_wk.join(',').slice(0,500));}catch(e){}"
+    "try{if(window.webkit&&window.webkit.messageHandlers){try{P('MSGHANDLERS '+Object.keys(window.webkit.messageHandlers).join(','));}catch(e){P('mhErr '+e);}}}catch(e){}"
+    "P('INSTALLED v5 '+location.href);"
     "})();";
 }
 
@@ -1443,7 +1514,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.9 (real-touch first + mine-page state + generic entry discovery) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.0 (API direct: water / watering + task probe + net logger + react handler call) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
