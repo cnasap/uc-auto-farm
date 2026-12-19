@@ -1,0 +1,718 @@
+// UCAutoFarm - 夸克芭芭农场 直调插件（iOS 14.4 / TrollStore 注入）
+// 原理：Hook WKWebView 注入 JS -> 在 H5 上下文内用 window.ucapi 拿 ut / 签名(spam.sign)
+//       直接调用 farm-server.quark.cn 的接口：
+//       1) /home 读状态  2) /watering 直接把当天施肥次数用完（免签）
+//       3) /task/querySignIn + /task/triggerSignIn 签到
+//       4) /task/queryTaskList -> 未完成任务 triggerTask(complete) -> triggerTask(award) 领肥料
+//       5) /task/drawCustomTaskAward(TOMORROW_GIFT) 领肥料
+//       6) 需要访问页面的任务：自动跳转任务 url，等 14 秒自动回农场，再重试 complete
+//       7) 悬浮窗：农开/农关 开关 + 列表面板（阶段/施肥数/肥料/任务进度列表）+ 重跑
+// 日志：<App沙盒>/Documents/qk_autofarm.log
+// v1.0  2026-12-19 首版
+// v1.1  修 kps 获取(account.getUserInfo) + 回调式 ucapi
+// v1.2  补 isHttps:false + UT/SIGN 诊断日志
+// v2.1  v2.0基础上：浇水加速(0.8s节拍/800-1250ms间隔)、运行时常亮，日志更密
+// v2.2  加 BOOT/HB 心跳诊断日志（查是否 tick 在跑）；visit 跳过农场内部子任务；
+// v2.3  BOOT/HB 打印真实 location.href + title；isFarm 兜底放宽(解码URL/正则 baba farm)
+// v2.4  修 tick 前置 isFarm 拦截导致 doBoot 不执行；在夸克首页(m.quark.cn)自动跳转农场页；任务页浏览期间不跳转
+// v3.7  TASK_NOT_FOUND 的任务 id 写入 localStorage(qkcoin_dead_day/qkcoin_dead_ids)，当天后续每次跑直接跳过，不再每个 not found 任务白等 2.6 秒\n// v3.6  金币队列过滤加强：名字含 砸蛋/金蛋 一律剔除，且只保留 state=0(未完成) 或 1(待领奖) 的任务(跳过 state=7 今日已完成，之前白打了好几个 state=7 的 trigger)\n// v3.5  修“待领奖任务被 rep cap 挡住不领奖”的 bug：state=1 的任务改用 C.awarded 单独记录，不再走 C.rep 上限；统计本轮领到的金币(C.gain，prizes 里 win 的 amount 累加)并在 COIN DONE 输出
+// v3.4  金币任务调度优化：去掉所有“砸蛋”类任务(只给抽奖机会、dayTimes target=100，浪费预算)；队列排序 待领奖(state1)优先 → 名字含金币/现金/提现/签到 → 其余；名字含金币的任务重复上限16次、其他10次；TASK_NOT_FOUND 记入 dead 不再重试；单次进页预算80次 trigger
+// v3.3  修农场->金币不跳转：去掉 qkaf_jumped 每日一次限制，改为每次页面加载只跳一次(A.jumpAt)；农场页 boot 时若今日已完成直接进 done 阶段3秒后跳福利中心；补 case done
+// v3.2  金币任务执行 v0：通过 webpack require 拿 1623.createTaskApi()，调 fetchTaskModule() dump 任务模块+任务清单(COIN TMOD/COIN tasks)，然后逐个用 api.trigger({taskId,phase:complete/award,target,entry})(H5 原版签名+baxia) 触发，记录 COIN TRIG 返回的 state/dayTimes/prizes；重复型任务按 dayTimes 循环(上限9次/任务)
+// v3.1  金币探针改进：用 webpack require 的 r.m(模块工厂表) 而非 r.c 枚举，按工厂源码含 welfare/v5|vault|signin|task_action 过滤后 require 并列出导出名+标签(TRIGGER/SIGNIN/VAULT/RESOURCE/HOME/TASK_ACTION)；H5F URL 日志加长到 620 字符
+// v3.0  融合探针：农场跑完自动跳福利中心(金币任务页)，该页上嗅探 welfare/diamond/coral 全部请求并 dump webpack 模块里含 welfare/v5 的导出函数(COIN exports 行，供 v3.1 调 H5 自身模块)；广告/视频等带 dayTimes 的任务统一循环 complete 直到 target(上限15次/任务)
+// v2.8  广告任务(quark_motivational_video)按 dayTimes.progress<target 自动循环 complete(上限12次/任务)；只有 curTask.state===1 的才进领奖队列(之前把已领/可重复领的都塞进去，导致领奖把广告任务打回未完成)；DRAWGIFT 改调 H5 模块 7802.Ue(kps,TOMORROW_GIFT)；自动跳回农场只限 m.quark.cn/quark.cn 等主域，不再抢用户正在看的福利中心页；localStorage 单实例锁防多 WebView 并发跑两套
+// v2.7  不再自己拼签名：通过页面 webpackChunk runtime 拿到 H5 的 require，调用 H5 自己的 7547(sign.A)/7417(Ve取ut)/5228(http.A.post) 发 triggerSignIn / triggerTask（URL参数uc_param_str+fve与H5一致），失败时才回退自签
+// v2.6  原生pump跳过about:blank空WebView(降噪)；visit回农场用 window.name 跨域携带回跳时间(修外链任务页回不来)；签到失败时自动点击H5页面“签到”按钮走H5原生流程并嗅探其请求
+// v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
+
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
+#import <objc/runtime.h>
+
+static NSString *QKLogPath(void) {
+    static NSString *p = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        p = [doc stringByAppendingPathComponent:@"qk_autofarm.log"];
+    });
+    return p;
+}
+static void QKLog(NSString *msg) {
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
+    const char *path = [QKLogPath() UTF8String];
+    FILE *f = fopen(path, "a+");
+    if (f) { fwrite([line UTF8String], 1, [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding], f); fclose(f); }
+    NSLog(@"[UCAutoFarm] %@", msg);
+}
+
+static NSHashTable *qkWebViews = nil;
+static IMP qkOrigInitFrameConfig = NULL;
+static IMP qkOrigInitConfig = NULL;
+
+#pragma mark - 悬浮窗 UI
+
+static UIWindow *qkFloatWin = nil;
+static UIWindow *qkPanelWin = nil;
+static UIButton *qkFloatBtn = nil;
+static UITextView *qkPanelText = nil;
+static BOOL qkafEnabled = YES;
+static BOOL qkPanelShown = NO;
+static NSString *qkLastPanelText = @"";
+
+@interface QKFloatCtl : NSObject
++ (instancetype)shared;
+- (void)refreshBtn;
+- (void)refreshPanel;
+@end
+
+@implementation QKFloatCtl
++ (instancetype)shared {
+    static QKFloatCtl *c = nil; static dispatch_once_t o;
+    dispatch_once(&o, ^{ c = [QKFloatCtl new]; });
+    return c;
+}
+- (void)evalAll:(NSString *)js {
+    for (WKWebView *wv in [qkWebViews allObjects]) {
+        [wv evaluateJavaScript:js completionHandler:nil];
+    }
+}
+- (void)pushEnabled {
+    NSString *js = [NSString stringWithFormat:@"window.__qkafSetEnabled&&window.__qkafSetEnabled(%d)", qkafEnabled ? 1 : 0];
+    [self evalAll:js];
+}
+- (void)refreshBtn {
+    if (!qkFloatBtn) return;
+    [qkFloatBtn setTitle:(qkafEnabled ? @"农开" : @"农关") forState:UIControlStateNormal];
+    qkFloatBtn.backgroundColor = qkafEnabled ? [UIColor colorWithRed:0.08 green:0.62 blue:0.28 alpha:0.95] : [UIColor colorWithWhite:0.5 alpha:0.9];
+}
+- (void)onTap {
+    qkafEnabled = !qkafEnabled;
+    [[NSUserDefaults standardUserDefaults] setBool:qkafEnabled forKey:@"qkaf_enabled"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    QKLog([NSString stringWithFormat:@"FLOAT toggle enabled=%d", qkafEnabled]);
+    [self refreshBtn];
+    [self pushEnabled];
+    [UIApplication sharedApplication].idleTimerDisabled = qkafEnabled;
+}
+- (void)onList {
+    qkPanelShown = !qkPanelShown;
+    if (qkPanelWin) qkPanelWin.hidden = !qkPanelShown;
+    if (qkPanelShown) [self refreshPanel];
+}
+- (void)onClose {
+    qkPanelShown = NO;
+    if (qkPanelWin) qkPanelWin.hidden = YES;
+}
+- (void)onRerun {
+    QKLog(@"FLOAT rerun tapped");
+    [self pushEnabled];
+    [self evalAll:@"window.__qkafReset&&window.__qkafReset()"];
+    [self refreshPanel];
+}
+- (void)onPan:(UIPanGestureRecognizer *)g {
+    if (!qkFloatWin) return;
+    CGPoint t = [g translationInView:nil];
+    CGRect f = qkFloatWin.frame;
+    f.origin.x += t.x; f.origin.y += t.y;
+    qkFloatWin.frame = f;
+    [g setTranslation:CGPointMake(0, 0) inView:nil];
+}
+- (void)refreshPanel {
+    if (!qkPanelShown || !qkPanelText) return;
+    static NSTimeInterval lastTs = 0; NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - lastTs < 1.5) return; lastTs = now;
+    UIWindow *kw = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) { if (w.isKeyWindow && w.windowLevel < 50) { kw = w; break; } }
+    if (!kw) { for (UIWindow *w in [UIApplication sharedApplication].windows) { if (w.windowLevel < 50) { kw = w; break; } } }
+    WKWebView *best = nil;
+    if (kw) {
+        for (WKWebView *wv in [qkWebViews allObjects]) {
+            if (!wv.window || wv.hidden) continue;
+            if (wv.window != kw) continue;
+            CGPoint c = [wv convertPoint:CGPointMake(wv.bounds.size.width/2.0, wv.bounds.size.height/2.0) toView:kw];
+            UIView *hit = [kw hitTest:c withEvent:nil];
+            if (hit && [hit isDescendantOfView:wv]) { best = wv; break; }
+        }
+    }
+    if (!best) { for (WKWebView *wv in [qkWebViews allObjects]) { if (wv.window && !wv.hidden && wv.window == kw) { best = wv; break; } } }
+    if (!best) return;
+    [best evaluateJavaScript:@"(window.__qkafUI?window.__qkafUI():'')" completionHandler:^(id r, NSError *e) {
+        if ([r isKindOfClass:[NSString class]] && [(NSString *)r length] > 10 && ![r isEqualToString:qkLastPanelText]) {
+            qkLastPanelText = [r copy];
+            CGPoint off = qkPanelText.contentOffset;
+            qkPanelText.text = r;
+            if (off.y + qkPanelText.bounds.size.height < qkPanelText.contentSize.height) { qkPanelText.contentOffset = off; }
+        }
+    }];
+}
+@end
+
+static void QKEnsureFloatWindow(void) {
+    if (qkFloatWin) return;
+    UIWindowScene *scene = nil;
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+            if (![s isKindOfClass:[UIWindowScene class]]) continue;
+            if (s.activationState == UISceneActivationStateForegroundActive) { scene = (UIWindowScene *)s; break; }
+            if (!scene) scene = (UIWindowScene *)s;
+        }
+    }
+    if (!scene) return;
+    CGRect sb = scene.screen.bounds;
+    CGFloat bw = 54.0;
+    UIWindow *w = [[UIWindow alloc] initWithWindowScene:scene];
+    w.frame = CGRectMake(sb.size.width - bw - 6, sb.size.height * 0.30, bw, bw + 32);
+    w.windowLevel = UIWindowLevelAlert + 1;
+    w.backgroundColor = [UIColor clearColor];
+    UIViewController *vc = [UIViewController new];
+    vc.view.backgroundColor = [UIColor clearColor];
+    w.rootViewController = vc;
+
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+    btn.frame = CGRectMake(0, 0, bw, bw);
+    btn.layer.cornerRadius = bw / 2.0;
+    btn.layer.masksToBounds = YES;
+    btn.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [btn addTarget:[QKFloatCtl shared] action:@selector(onTap) forControlEvents:UIControlEventTouchUpInside];
+    [btn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:[QKFloatCtl shared] action:@selector(onPan:)]];
+    [vc.view addSubview:btn];
+
+    UIButton *lb = [UIButton buttonWithType:UIButtonTypeCustom];
+    lb.frame = CGRectMake(4, bw + 2, bw - 8, 28);
+    lb.layer.cornerRadius = 6;
+    lb.layer.masksToBounds = YES;
+    lb.backgroundColor = [UIColor colorWithWhite:0.1 alpha:0.85];
+    lb.titleLabel.font = [UIFont systemFontOfSize:12];
+    [lb setTitle:@"列表" forState:UIControlStateNormal];
+    [lb setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lb addTarget:[QKFloatCtl shared] action:@selector(onList) forControlEvents:UIControlEventTouchUpInside];
+    [vc.view addSubview:lb];
+    w.hidden = NO;
+    qkFloatWin = w;
+    qkFloatBtn = btn;
+
+    UIWindow *pw = [[UIWindow alloc] initWithWindowScene:scene];
+    CGFloat pwW = MIN(310.0, sb.size.width - 12);
+    CGFloat pwH = MIN(440.0, sb.size.height - 120);
+    pw.frame = CGRectMake(sb.size.width - pwW - 6, 72, pwW, pwH);
+    pw.windowLevel = UIWindowLevelAlert + 2;
+    pw.backgroundColor = [UIColor clearColor];
+    UIViewController *pvc = [UIViewController new];
+    pw.rootViewController = pvc;
+    UIView *pv = pvc.view;
+    pv.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.92];
+    pv.layer.cornerRadius = 10;
+    pv.layer.masksToBounds = YES;
+
+    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(6, 6, pwW - 12, pwH - 44)];
+    tv.backgroundColor = [UIColor clearColor];
+    tv.textColor = [UIColor whiteColor];
+    tv.font = [UIFont systemFontOfSize:11];
+    tv.editable = NO;
+    tv.text = @"夸克农场 v2.0：进入芭芭农场页面后自动开始";
+    [pv addSubview:tv];
+    qkPanelText = tv;
+
+    UIButton *rr = [UIButton buttonWithType:UIButtonTypeCustom];
+    rr.frame = CGRectMake(8, pwH - 36, 76, 28);
+    rr.layer.cornerRadius = 6; rr.layer.masksToBounds = YES;
+    rr.backgroundColor = [UIColor colorWithRed:0.16 green:0.5 blue:0.9 alpha:0.95];
+    rr.titleLabel.font = [UIFont systemFontOfSize:12];
+    [rr setTitle:@"重跑" forState:UIControlStateNormal];
+    [rr setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [rr addTarget:[QKFloatCtl shared] action:@selector(onRerun) forControlEvents:UIControlEventTouchUpInside];
+    [pv addSubview:rr];
+
+    UIButton *cl = [UIButton buttonWithType:UIButtonTypeCustom];
+    cl.frame = CGRectMake(pwW - 8 - 64, pwH - 36, 64, 28);
+    cl.layer.cornerRadius = 6; cl.layer.masksToBounds = YES;
+    cl.backgroundColor = [UIColor colorWithWhite:0.3 alpha:0.95];
+    cl.titleLabel.font = [UIFont systemFontOfSize:12];
+    [cl setTitle:@"收起" forState:UIControlStateNormal];
+    [cl setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [cl addTarget:[QKFloatCtl shared] action:@selector(onClose) forControlEvents:UIControlEventTouchUpInside];
+    [pv addSubview:cl];
+
+    pw.hidden = YES;
+    qkPanelWin = pw;
+    [[QKFloatCtl shared] refreshBtn];
+    [UIApplication sharedApplication].idleTimerDisabled = qkafEnabled;
+    QKLog(@"floating UI created");
+}
+
+#pragma mark - JS 注入
+
+static NSString *QKInjectJS(void) {
+    static NSString *js = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        js = [@"" stringByAppendingString:
+    @"(function(){\n"
+    @"if(window.__ucafInstalled){return;}window.__ucafInstalled=1;\n"
+    @"window.__ucafLog=[];\n"
+    @"function P(s){try{window.__ucafLog.push(String(s));if(window.__ucafLog.length>400){window.__ucafLog.shift();}}catch(e){}}\n"
+    @"(function(){try{\n"
+    @"var of=window.fetch;\n"
+    @"if(of&&!window.__ucafFetchHook){window.__ucafFetchHook=1;\n"
+    @"function __qkLogUrl(u){try{return /farm-server|farm\\.uc\\.cn|welfare|walfare|task_action|diamond|coral|rewards_center|broccoli/.test(String(u||''));}catch(e){return false;}}\n"
+    @"window.fetch=function(input,init){\n"
+    @"var url='';try{url=(typeof input==='string')?input:((input&&input.url)||'');}catch(e){}\n"
+    @"var body='';try{body=(init&&init.body)?String(init.body):'';}catch(e){}\n"
+    @"var mine=window.__ucafMineFlag?1:0;window.__ucafMineFlag=0;\n"
+    @"var p=of.apply(this,arguments);\n"
+    @"try{if(!mine&&__qkLogUrl(url)){P('H5F '+String((init&&init.method)||'GET')+' '+url.replace(/^https?:\\/\\/[^\\/]+/,'').slice(0,620)+' body='+body.slice(0,520));p.then(function(r){try{r.clone().text().then(function(t){P('H5F_RESP '+String(t).slice(0,6000));});}catch(e){}});}}catch(e){}\n"
+    @"return p;};\n"
+    @"}\n"
+    @"var oOpen=XMLHttpRequest.prototype.open,oSend=XMLHttpRequest.prototype.send;\n"
+    @"if(!window.__ucafXhrHook){window.__ucafXhrHook=1;\n"
+    @"XMLHttpRequest.prototype.open=function(m,u){try{this.__ucafM=m;this.__ucafU=String(u||'');}catch(e){}return oOpen.apply(this,arguments);};\n"
+    @"XMLHttpRequest.prototype.send=function(b){\n"
+    @"try{if(__qkLogUrl(this.__ucafU)){var x=this;P('H5X '+String(this.__ucafM||'')+' '+String(this.__ucafU).replace(/^https?:\\/\\/[^\\/]+/,'').slice(0,620)+' body='+String(b||'').slice(0,520));x.addEventListener('load',function(){try{P('H5X_RESP '+String(x.responseText||'').slice(0,6000));}catch(e){}});}}catch(e){}\n"
+    @"return oSend.apply(this,arguments);};\n"
+    @"}\n"
+    @"}catch(e){}})();\n"
+    @"var APP='uc_baba_farm_task';\n"
+    @"var HOST='https://farm.uc.cn';\n"
+    @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
+    @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
+    @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
+    @"var VER='v3.0';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"A.adCnt={};A.adProg={};\n"
+    @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
+    @"window.__ucafA=A;\n"
+    @"try{A.signVar=parseInt(localStorage.getItem('ucaf_utvar')||'0',10)||0;}catch(e){A.signVar=0;}\n"
+    @"function lsGet(k,d){try{var v=localStorage.getItem(k);return v===null?d:v;}catch(e){return d;}}\n"
+    @"function lsSet(k,v){try{localStorage.setItem(k,String(v));}catch(e){}}\n"
+    @"function lsDel(k){try{localStorage.removeItem(k);}catch(e){}}\n"
+    @"function todayStr(){var d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();}\n"
+    @"function isFarm(){try{var h=location.href||'';try{h=decodeURIComponent(h);}catch(e2){}if(h.indexOf('quark_baba_farm')>=0||h.indexOf('ucfarm')>=0||h.indexOf('broccoli.uc.cn')>=0||h.indexOf('farm.uc.cn')>=0||h.indexOf('Jk2h5O9PP')>=0||h.indexOf('farm-server.quark.cn')>=0||/baba[_\\\\-]?farm/i.test(h)){return true;}return false;}catch(e){return false;}}\n"
+    @"function srch(){try{var h=location.href||'';var i=h.indexOf('?');if(i<0){return '';}var s=h.slice(i);var j=s.indexOf('#');if(j>=0){s=s.slice(0,j);}return s;}catch(e){return '';}}\n"
+    @"function qget(k){try{var q=new URLSearchParams(srch());return q.get(k)||'';}catch(e){return '';}}\n"
+    @"function uuid(){try{if(window.crypto&&window.crypto.randomUUID){return window.crypto.randomUUID();}}catch(e){}return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,function(c){var r=Math.random()*16|0;var v=c==='x'?r:(r&0x3|0x8);return v.toString(16);});}\n"
+    @"var _kps='';\n"
+    @"function getKps(){try{if(_kps){return _kps;}var k=qget('kps_wg')||qget('kps');if(k){_kps=k;A.kpsSrc='url';return k;}\n"
+    @"try{var gs=window.appState&&window.appState.global_state;var ui=gs&&gs.user_info;if(ui&&ui.kps_wg){_kps=ui.kps_wg;A.kpsSrc='appState';return _kps;}}catch(e){}\n"
+    @"return '';}catch(e){return '';}}\n"
+    @"function norm(x){if(typeof x==='string'){try{return JSON.parse(x);}catch(e){}}return x;}\n"
+    @"function inv(name,params){return new Promise(function(resolve,reject){\n"
+    @"if(!window.ucapi||typeof window.ucapi.invoke!=='function'){reject('NO_UCAPI');return;}\n"
+    @"var done=false;var o={};try{for(var k in (params||{})){if(Object.prototype.hasOwnProperty.call(params,k)){o[k]=params[k];}}}catch(e){}\n"
+    @"o.success=function(r){if(!done){done=true;resolve(r);}};\n"
+    @"o.fail=function(e){if(!done){done=true;reject(e);}};\n"
+    @"setTimeout(function(){if(!done){done=true;reject('UCAPI_TIMEOUT');}},8000);\n"
+    @"var ret;try{ret=window.ucapi.invoke(name,o);}catch(e){if(!done){done=true;reject(e);}return;}\n"
+    @"if(ret&&typeof ret.then==='function'){ret.then(function(r){if(!done){done=true;resolve(r);}},function(e){if(!done){done=true;reject(e);}});}\n"
+    @"else if(ret!==undefined&&ret!==null){if(!done){done=true;resolve(ret);}}\n"
+    @"});}\n"
+    @"var _ui=null,_uiPending=0;\n"
+    @"function fetchUserInfo(){\n"
+    @"if(_ui){return Promise.resolve(_ui);}\n"
+    @"if(!window.ucapi){return Promise.resolve(null);}\n"
+    @"if(_uiPending){return _uiPending;}\n"
+    @"_uiPending=inv('account.getUserInfo',{vCode:+new Date()}).then(function(r){var o=norm(r);if(o&&(o.kps_wg||o.loginStatus!==undefined)){_ui=o;}return _ui;}).catch(function(e){P('GETUSERINFO_ERR '+String(e).slice(0,80));return null;});\n"
+    @"return _uiPending;\n"
+    @"}\n"
+    @"var utCache={};\n"
+    @"function getUtFor(idx){\n"
+    @"if(utCache[idx]!==undefined){return Promise.resolve(utCache[idx]);}\n"
+    @"var pr;\n"
+    @"if(idx===0){pr=inv('biz.ucparams',{params:'ut',isHttps:false});}\n"
+    @"else if(idx===1){pr=inv('biz.ucparams',{params:'ut'});}\n"
+    @"else if(idx===2){pr=inv('biz.ucparams',{params:'ut',isHttps:true});}\n"
+    @"else{pr=inv('biz.ucparams',{params:'ut',isHttps:false});}\n"
+    @"return pr.then(function(r){var o=norm(r);var raw=(o&&o.ut)||'';var u;\n"
+    @"if(idx===3){u=raw;}else{try{u=decodeURIComponent(raw);}catch(e){u=raw;}}\n"
+    @"utCache[idx]=u;\n"
+    @"if(!A.utRawLogged){A.utRawLogged=1;P('UTRAW '+JSON.stringify(o).slice(0,320));}\n"
+    @"if(A.utVarLogged!==idx){A.utVarLogged=idx;P('UT v'+idx+' rawLen='+raw.length+' len='+String(u).length+' head='+String(u).slice(0,6)+' keys='+(o&&typeof o==='object'?Object.keys(o).join(','):typeof o));}\n"
+    @"return u;\n"
+    @"}).catch(function(e){P('UT_ERR v'+idx+' '+String(e).slice(0,60));utCache[idx]='';return '';});\n"
+    @"}\n"
+    @"function signText(text){return inv('spam.sign',{text:text,salt:SALT}).then(function(r){var o=norm(r);var s=(o&&o.output_text)||'';if(!A.sigLogged){A.sigLogged=1;P('SIGN1 textLen='+text.length+' outLen='+s.length+' outHead='+String(s).slice(0,10)+' keys='+(o&&typeof o==='object'?Object.keys(o).join(','):typeof o));}if(s){A.signOk++;}else{A.signFail++;}return s;}).catch(function(e){P('SIGN_ERR '+String(e).slice(0,80));return '';});}\n"
+    @"function qs(extra){var arr=['__t='+Date.now(),'appId='+APP,'kps='+encodeURIComponent(getKps()),'requestId='+uuid(),'fve=2.12.1'];\n"
+    @"try{var q=new URLSearchParams(srch());var ks=['uc_param_str','ds','dn','fr','pf','bi','ve','ss','bt','bm','ni','la','up','ut','og','pi','nt','nw','pr','mt','pc','sv','ch'];\n"
+    @"for(var i=0;i<ks.length;i++){var v=q.get(ks[i]);if(v){arr.push(ks[i]+'='+encodeURIComponent(v));}}}catch(e){}\n"
+    @"if(extra){for(var k in extra){if(Object.prototype.hasOwnProperty.call(extra,k)&&extra[k]!==undefined&&extra[k]!==null){arr.push(k+'='+encodeURIComponent(extra[k]));}}}\n"
+    @"return arr.join('&');}\n"
+    @"function req(method,path,body,extra){try{if(body&&method==='POST'){A.postCnt=(A.postCnt||0)+1;if(A.postCnt<=4||(body.sign&&A.postCnt%15===0)){P('MYBODY '+path+' '+JSON.stringify(body).slice(0,420));}}}catch(e){}var opt={method:method,credentials:'include',headers:{'Content-Type':'application/json','Accept':'*/*'}};if(body!==null&&typeof body!=='undefined'){opt.body=JSON.stringify(body);}\n"
+    @"var url=HOST+path+'?'+qs(extra);\n"
+    @"try{window.__ucafMineFlag=1;setTimeout(function(){try{window.__ucafMineFlag=0;}catch(e){}},60);}catch(e){}\n"
+    @"return fetch(url,opt).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}return {status:r.status,json:j,raw:t};});}).catch(function(e){return {status:0,json:null,raw:String(e)};});}\n"
+    @"function short(r){if(!r){return 'null';}var j=r.json;if(j){return 'st='+r.status+' ok='+j.success+' code='+(j.code||'')+' msg='+((j.msg||'')+'').slice(0,60);}return 'st='+r.status+' '+String(r.raw||'').slice(0,100);}\n"
+    @"function setClaimable(t){for(var i=0;i<A.claim.length;i++){if(A.claim[i].id===t.id){return;}}A.claim.push(t);}\n"
+    @"function nextPhase(np){A.phase=np;A.last=0;P('PHASE -> '+np);}\n"
+    @"function nameBack(){try{var nm=window.name||'';if(nm.indexOf('__ucaf|')!==0){return null;}var pp=nm.split('|');var ts=parseInt(pp[1],10)||0;var u=pp.slice(2).join('|');if(!ts){return null;}if(Date.now()>=ts){window.name='';return {due:true,ts:ts,url:u};}return {due:false,ts:ts,url:u};}catch(e){return null;}}\n"
+    @"function hasNameBack(){var nb=nameBack();return !!(nb&&nb.ts>0);}\n"
+    @"function checkBack(){try{\n"
+    @"var nb=nameBack();\n"
+    @"if(nb&&nb.ts>0){if(nb.due){P('VISIT back(win) -> farm');location.href=nb.url||FARM_URL;return true;}return true;}\n"
+    @"var ba=parseInt(lsGet('ucaf_back_at','0'),10);\n"
+    @"if(ba>0){if(Date.now()>=ba){var bu=lsGet('ucaf_back_url','');lsDel('ucaf_back_at');lsDel('ucaf_back_url');P('VISIT back -> farm');if(bu){location.href=bu;}else{history.back();}}return true;}\n"
+    @"}catch(e){}return false;}\n"
+    @"var _inst=String(Math.random()).slice(2,8)+'-'+Date.now();\n"
+    @"function lockOk(){try{var v=lsGet('ucaf_lock','');var pp=String(v).split('|');var id=pp[0],ts=parseInt(pp[1],10)||0;if(!id||id===_inst||Date.now()-ts>6000){lsSet('ucaf_lock',_inst+'|'+Date.now());return true;}return false;}catch(e){return true;}}\n"
+    @"var _wpReq=null;\n"
+    @"function getWp(){if(_wpReq){return _wpReq;}try{var arr=null;for(var k in window){if(k.indexOf('webpackChunk')===0){arr=window[k];break;}}if(arr&&arr.push){try{arr.push([['__ucafwp'],{},function(r){window.__ucafWpReq=r;}]);}catch(e){}if(window.__ucafWpReq){_wpReq=window.__ucafWpReq;P('WP ok');return _wpReq;}}}catch(e){P('WP err '+String(e).slice(0,60));}return null;}\n"
+    @"var _h5cache={};function h5scan(tag){try{var r=getWp();if(!r||!r.m){return null;}var ks=Object.keys(r.m);for(var i=0;i<ks.length;i++){var k=ks[i],src='';try{src=String(r.m[k]);}catch(e){continue;}if(src.indexOf(tag)>=0){try{var m=r(k);if(m){P('H5SCAN '+tag+' -> '+k);return m;}}catch(e){}}}P('H5SCAN '+tag+' notfound n='+ks.length);}catch(e){}return null;}function h5mod(id){try{var r=getWp();if(!r){return null;}var m=r(id);if(m){return m;}if(_h5cache[id]){return _h5cache[id];}var t=null;if(id===7417){t=h5scan('getUserInfo');if(!t){t=h5scan('uc_param_str');}}else if(id===7547){t=h5scan('spam.sign');if(!t){t=h5scan('jt');}}else if(id===5228){t=h5scan('.post=');if(!t){t=h5scan('XMLHttpRequest');}}if(t){_h5cache[id]=t;}return t;}catch(e){P('H5MOD '+id+' err '+String(e).slice(0,60));return null;}}\n"
+    @"function h5ut(uc){return Promise.resolve(uc.Ve({params:'ut'})).then(function(d){var u='';try{u=decodeURIComponent((d&&d.ut)||'');}catch(e){u=(d&&d.ut)||'';}return u;});}\n"
+    @"function h5Signin(){\n"
+    @"var uc=h5mod(7417),sg=h5mod(7547),http=h5mod(5228);\n"
+    @"if(!uc||!sg||!http){P('H5SIGNIN no modules');return Promise.resolve(null);}\n"
+    @"return h5ut(uc).then(function(ut){var kps=getKps(),rid=uuid();var pp={appId:APP,kps:kps,ut:ut,requestId:rid};\n"
+    @"return Promise.resolve(sg.A('kps,ut,appId,requestId',pp)).then(function(sign){\n"
+    @"P('H5SIGNIN signLen='+String(sign||'').length+' utLen='+ut.length);\n"
+    @"if(!sign){return null;}\n"
+    @"var body={kps:kps,appId:APP,requestId:rid,sign:sign};\n"
+    @"return Promise.resolve(http.A.post(HOST+'/task/triggerSignIn',JSON.stringify(body),{headers:{'Content-Type':'application/json'}})).then(function(j){return {ok:true,j:j};},function(e){return {ok:false,code:(e&&e.code)||'ERR',j:e};});\n"
+    @"});}).catch(function(e){P('H5SIGNIN_ERR '+String((e&&e.message)||e).slice(0,80));return null;});\n"
+    @"}\n"
+    @"function h5Trig(t,type){\n"
+    @"var uc=h5mod(7417),sg=h5mod(7547),http=h5mod(5228);\n"
+    @"if(!uc||!sg||!http){return Promise.resolve(null);}\n"
+    @"return h5ut(uc).then(function(ut){var kps=getKps(),rid=uuid();\n"
+    @"var fields='kps,ut,appId,taskId,type,requestId';var vv={kps:kps,ut:ut,appId:APP,taskId:t.id,type:type,requestId:rid};\n"
+    @"return Promise.resolve(sg.A(fields,vv)).then(function(sign){\n"
+    @"if(!sign){return null;}\n"
+    @"var body={kps:kps,appId:APP,taskId:t.id,type:type,requestId:rid,sign:sign,useUtCompleteTask:false,ext:'preExtraTaskRealNum:0'};\n"
+    @"return Promise.resolve(http.A.post(HOST+'/task/triggerTask',JSON.stringify(body),{headers:{'Content-Type':'application/json'}})).then(function(j){return {ok:true,code:'',j:j};},function(e){return {ok:false,code:(e&&e.code)||'ERR',j:e};});\n"
+    @"});}).catch(function(e){P('H5TRIG_ERR '+String((e&&e.message)||e).slice(0,80));return null;});\n"
+    @"}\n"
+    @"function isCoin(){try{var h=location.href||'';return h.indexOf('qk_rewards_center')>=0||h.indexOf('iCPmif9IC')>=0||h.indexOf('quark_welfare_center')>=0;}catch(e){return false;}}\n"
+    @"function coinScanTasks(root,out,seen){try{if(!root||typeof root!=='object'){return;}if(Object.prototype.toString.call(root)==='[object Array]'){for(var i=0;i<root.length;i++){coinScanTasks(root[i],out,seen);}return;}if(root.id!==undefined&&root.event&&root.name&&('state' in root)){var k=String(root.id);if(!seen[k]){seen[k]=1;out.push(root);}return;}for(var kk in root){try{coinScanTasks(root[kk],out,seen);}catch(e){}}}catch(e){}}\n"
+    @"function coinApi(){var r=getWp();if(!r){return null;}try{var t=r(1623);if(t&&typeof t.createTaskApi==='function'){return t.createTaskApi();}}catch(e){P('COIN api err '+String(e).slice(0,60));}return null;}\n"
+    @"function coinCash(){try{if(lsGet('ucaf_cv_day','')===todayStr()){return;}lsSet('ucaf_cv_day',todayStr());var r=getWp();if(!r){P('CASH no wp');return;}var reqNo='ucaf-'+Date.now()+'-'+Math.floor(Math.random()*1e6);var run=function(){try{var m=r(261);if(m&&typeof m.LS==='function'){P('CASH convert start reqNo='+reqNo);Promise.resolve(m.LS({reqNo:reqNo})).then(function(x){P('CASH convert OK '+JSON.stringify(x||{}).slice(0,300));},function(e){P('CASH convert ERR '+String((e&&e.message)||JSON.stringify(e||{})).slice(0,200));});}else{P('CASH no LS');}}catch(e){P('CASH err '+String(e).slice(0,120));}};try{if(typeof r.e==='function'){Promise.resolve(r.e(520)).then(run,function(e){P('CASH chunk err '+String(e).slice(0,100));});}else{run();}}catch(e){P('CASH load err '+String(e).slice(0,100));}}catch(e){}} function doCoin(){\n"
+    @"var C=A.coin;\n"
+    @"if(!C.boot){C.boot=1;C.start=Date.now();C.tasks=[];C.ti=0;C.rep={};P('COIN BOOT url='+String(location.href||'').slice(0,120)+' title='+String((typeof document!=='undefined'&&document.title)||'').slice(0,24));}\n"
+    @"if(C.done){return;}\n"
+    @"if(Date.now()-C.start<6000){return;}\n"
+    @"if(C.busy){if(Date.now()-C.busyAt>45000){C.busy=0;P('COIN watchdog reset');}else{return;}}\n"
+    @"var wait=Date.now()-(C.last||0);\n"
+    @"if(wait<(C.step?2600:0)){return;}\n"
+    @"C.last=Date.now();\n"
+    @"if(!C.api){C.api=coinApi();if(!C.api){P('COIN no createTaskApi');return;}\n"
+    @"try{var svcM=h5mod(2832);var sv=svcM&&(svcM.default||svcM);var svc=sv&&sv.service;if(svc){var sc={};for(var kk in svc){if(typeof svc[kk]!=='object'){sc[kk]=svc[kk];}}P('COIN svc '+JSON.stringify(sc).slice(0,700));}}catch(e){}}\n"
+    @"if(C.step===0){C.busy=1;C.busyAt=Date.now();\n"
+    @"Promise.resolve(C.api.fetchTaskModule()).then(function(tm){C.busy=0;C.step=1;var arr=[];coinScanTasks(tm,arr,{});\n"
+    @"P('COIN TMOD '+JSON.stringify(tm).slice(0,2600));\n"
+    @"P('COIN tasks n='+arr.length+' :: '+arr.map(function(t){return t.id+':'+String(t.name||'').slice(0,10)+':s'+t.state+':'+(t.target||0)+':'+(t.taskType||'');}).slice(0,40).join(' | '));\n"
+    @"var dl={};try{if(lsGet('qkcoin_dead_day','')===todayStr()){var da=lsGet('qkcoin_dead_ids','');if(da){da.split(',').forEach(function(v){if(v){dl[v]=1;}});}}}catch(e){}\n"
+    @"var HD={};\n"
+    @"arr=arr.filter(function(t){if(HD[String(t.id)]||dl[String(t.id)]||String(t.id)==='4801959'){return false;}if(t.event==='quark_click_event'&&/小游戏/.test(String(t.name||''))&&t.dayTimes&&(t.dayTimes.target||0)>30){return false;}var nm=String(t.name||'');if(/砸蛋|金蛋/.test(nm)&&(t.target||1)>10){return false;}var vd=(t.event==='quark_motivational_video'&&t.dayTimes&&(t.dayTimes.target||0)>0&&(t.dayTimes.progress||0)<t.dayTimes.target);if(t.state!==0&&t.state!==1&&!vd){return false;}return true;});arr.sort(function(x,y){var sx=x.state===1?0:1,sy=y.state===1?0:1;if(sx!==sy){return sx-sy;}var px=/金币|现金|提现|签到/.test(String(x.name||''))?0:1,py=/金币|现金|提现|签到/.test(String(y.name||''))?0:1;return px-py;});C.tasks=arr;C.ti=0;P('COIN queue n='+arr.length+' :: '+arr.slice(0,20).map(function(t){return t.id+':'+String(t.name||'').slice(0,12)+':s'+t.state+':'+(t.target||0)+':'+(t.taskType||'');}).join(' | '));},function(e){C.busy=0;C.step=1;P('COIN fetchTaskModule ERR '+String((e&&e.message)||e||JSON.stringify(e)).slice(0,200));});\n"
+    @"return;}\n"
+    @"if(C.step!==1){return;}\n"
+    @"if(C.ti>=C.tasks.length){C.done=1;C.msg='DONE 本轮结束';P('COIN DONE gain='+(C.gain||0)+' budget='+(C.budget||0));coinCash();return;}\n"
+    @"var t=C.tasks[C.ti];\n"
+    @"if(C.dead&&C.dead[t.id]){C.ti++;return;}\n"
+    @"if(t.state===2||t.state===3){var vd2=(t.event==='quark_motivational_video'&&t.dayTimes&&(t.dayTimes.target||0)>0&&(t.dayTimes.progress||0)<t.dayTimes.target);if(!vd2){C.ti++;return;}}if(/砸蛋|金蛋/.test(String(t.name||''))&&(C.rep[t.id]||0)>=1){P('COIN skip egg done id='+t.id);C.ti++;return;}\n"
+    @"if(t.event==='store'){C.ti++;return;}\n"
+    @"if((C.budget||0)>=80){C.done=1;P('COIN budget reached gain='+(C.gain||0));return;}\n"
+    @"if(t.taskType&&t.taskType!=='everydayTimes'&&t.taskType!=='everyday'&&t.taskType!=='newUser'&&t.taskType!=='period'&&t.state!==1){P('COIN skip id='+t.id+' type='+t.taskType+' s='+t.state);C.ti++;return;}\n"
+    @"C.awarded=C.awarded||{};\n"
+    @"var payload={taskId:t.id,phase:'complete',target:t.target||1,entry:t.entry||''};if(t.publishId){payload.publishId=t.publishId;}if(String(t.id)==='1786461'){payload.entry='common';payload.publishId=11318;}if(t.awardType){payload.awardType=t.awardType;}\n"
+    @"if(t.state===1){if(C.awarded[t.id]){C.ti++;return;}C.awarded[t.id]=1;payload.phase='award';C.awardMode=1;}else{var cap=/金币/.test(String(t.name||''))?16:10;if((C.rep[t.id]||0)>=cap){P('COIN rep cap id='+t.id);C.ti++;return;}C.awardMode=0;}\n"
+    @"C.rep[t.id]=(C.rep[t.id]||0)+1;C.budget=(C.budget||0)+1;C.busy=1;C.busyAt=Date.now();\n"
+    @"Promise.resolve(C.api.trigger(payload,{})).then(function(res){C.busy=0;\n"
+    @"var st=res&&res.state!==undefined?res.state:(res&&res.task?res.task.state:'?');\n"
+    @"var tk=res&&res.task||{};var pr=tk.prizes||(res&&res.prizes)||[];\n"
+    @"if(pr&&pr.length){try{for(var z=0;z<pr.length;z++){if(pr[z]&&pr[z].win){C.gain=(C.gain||0)+(pr[z].amount||0);}}}catch(e){}}\n"
+    @"C.msg=payload.phase+' ok '+String(t.name||'').slice(0,12)+' state='+st;P('COIN TRIG '+payload.phase+' ok id='+t.id+' '+String(t.name||'').slice(0,12)+' -> state='+st+(tk.dayTimes?' day='+tk.dayTimes.progress+'/'+tk.dayTimes.target:'')+' prizes='+JSON.stringify(pr||[]).slice(0,120)+' raw='+JSON.stringify(res||{}).slice(0,220));\n"
+    @"if(C.awardMode){C.awardMode=0;var rc=C.rep[t.id]||0;var paid=false;try{for(var pz2=0;pz2<(pr||[]).length;pz2++){var pzz=pr[pz2];if(pzz&&pzz.win&&(pzz.amount||0)>0&&(pzz.rewardType==='currency'||/coin/i.test(String(pzz.mark||''))))paid=true;}}catch(e3){}if(tk.dayTimes&&tk.dayTimes.target>=2&&tk.dayTimes.target<=30&&tk.dayTimes.progress<tk.dayTimes.target&&rc<64){C.rep[t.id]=rc+1;t.state=0;if(C.awarded){C.awarded[t.id]=0;}P('COIN requeue id='+t.id+' '+tk.dayTimes.progress+'/'+tk.dayTimes.target+' rc='+(rc+1));}else{C.ti++;}}\n"
+    @"else if(tk.state===1){t.state=1;}\n"
+    @"else if(tk.dayTimes&&tk.dayTimes.progress>0&&tk.dayTimes.progress<tk.dayTimes.target){P('COIN repeat id='+t.id+' '+tk.dayTimes.progress+'/'+tk.dayTimes.target);}\n"
+    @"else{C.ti++;}\n"
+    @"},function(e){C.busy=0;C.ti++;var code=(e&&e.code)||'';if(code==='TASK_NOT_FOUND'){C.dead=C.dead||{};C.dead[t.id]=1;try{lsSet('qkcoin_dead_day',todayStr());lsSet('qkcoin_dead_ids',Object.keys(C.dead).join(','));}catch(e2){}C.last=0;}P('COIN TRIG ERR id='+t.id+' '+String((e&&e.message)||JSON.stringify(e)).slice(0,180));});\n"
+    @"}\n"
+    @"function clickByText(words,skipWords){try{\n"
+    @"var els=document.querySelectorAll('button,a,div,span,p');var i,w,sk;\n"
+    @"for(i=0;i<els.length&&i<3000;i++){var el=els[i];\n"
+    @"if(el.__ucafClicked){continue;}\n"
+    @"if(el.children&&el.children.length>2){continue;}\n"
+    @"var t=String(el.innerText||el.textContent||'').replace(/\\s+/g,'');\n"
+    @"if(!t||t.length>10){continue;}\n"
+    @"var ok=false;for(w=0;w<words.length;w++){if(t.indexOf(words[w])>=0){ok=true;break;}}\n"
+    @"if(!ok){continue;}\n"
+    @"if(skipWords){var bad=false;for(sk=0;sk<skipWords.length;sk++){if(t.indexOf(skipWords[sk])>=0){bad=true;break;}}if(bad){continue;}}\n"
+    @"el.__ucafClicked=1;try{el.click();}catch(e){}\n"
+    @"P('CLICK \"'+t+'\"');return t;\n"
+    @"}}catch(e){}return '';}\n"
+    @"function doBoot(){\n"
+    @"if(isCoin()){A.phase='coin';P('COIN page -> switch coin probe');return;}\n"
+    @"if(isFarm()&&lsGet('ucaf_done_day','')===todayStr()+'|'+VER){A.phase='done';P('FARM already done today -> auto coin');return;}\n"
+    @"if(!A.bootLogged){A.bootLogged=1;P('BOOT url='+String(location.href||'').slice(0,150)+' title='+String((typeof document!=='undefined'&&document.title)||'').slice(0,24)+' farm='+isFarm()+' doneDay='+lsGet('ucaf_done_day',''));}\n"
+    @"if(!isFarm()){\n"
+    @"if(parseInt(lsGet('ucaf_back_at','0'),10)>0||hasNameBack()){A.uiMsg='任务页浏览中…';return;}\n"
+    @"var hh='';try{hh=String(location.href||'');}catch(e){}\n"
+    @"var hst='';try{hst=String(location.host||'');}catch(e){}\n"
+    @"if((hst==='m.quark.cn'||hst==='quark.cn'||hst==='www.quark.cn'||hst==='so.quark.cn')&&lsGet('ucaf_done_day','')!==todayStr()+'|'+VER){\n"
+    @"var ra=parseInt(lsGet('ucaf_redir_at','0'),10)||0;\n"
+    @"if(Date.now()-ra>45000){lsSet('ucaf_redir_at',String(Date.now()));P('REDIRECT -> farm from '+hh.slice(0,70));A.uiMsg='自动进入农场…';location.href=FARM_URL;return;}\n"
+    @"}\n"
+    @"A.uiMsg='不在农场页(等待自动进入)';\n"
+    @"return;\n"
+    @"}\n"
+    @"if(lsGet('ucaf_done_day','')===todayStr()+'|'+VER){A.phase='done';A.uiMsg='今日已完成(点重跑可重来)';return;}\n"
+    @"var k=getKps();\n"
+    @"if(k){if(!A.kpsLogged){A.kpsLogged=1;P('KPS ok len='+k.length+' src='+(A.kpsSrc||'?')+' url='+String(location.href).slice(0,160));}nextPhase('home');return;}\n"
+    @"if(!A.diagDone){A.diagDone=1;P('DIAG ucapi='+(typeof window.ucapi)+' invoke='+(window.ucapi?typeof window.ucapi.invoke:'-')+' rs='+((typeof document!=='undefined'&&document.readyState)?document.readyState:'-')+' title='+String((typeof document!=='undefined'&&document.title)||'').slice(0,30));}\n"
+    @"if(_uiPending){return;}\n"
+    @"fetchUserInfo().then(function(o){if(o&&o.kps_wg){_kps=o.kps_wg;A.kpsSrc='account.getUserInfo';P('KPS from account.getUserInfo len='+_kps.length+' loginStatus='+(o.loginStatus===undefined?'?':o.loginStatus));}else if(A.tick%6===0){P('BOOT wait kps (getUserInfo null)');}});\n"
+    @"}\n"
+    @"function doHome(){A.busy=1;A.busyAt=Date.now();\n"
+    @"req('GET','/home',null,{entry:'navi'}).then(function(r){A.busy=0;var j=r.json;if(j&&j.data&&j.data.gameInfo){var acc=j.data.gameInfo.accountInfo||{};A.left=(typeof acc.wateringLeftTimes==='number')?acc.wateringLeftTimes:-1;A.happy=(typeof acc.happyPoint==='number')?acc.happyPoint:-1;A.cost=(typeof acc.wateringCost==='number')?acc.wateringCost:-1;P('HOME '+short(r)+' left='+A.left+' happy='+A.happy+' cost='+A.cost);A.uiMsg='剩余施肥'+A.left+' 肥料'+A.happy;nextPhase('water');}\n"
+    @"else{P('HOME FAIL '+short(r));nextPhase('signin');}});}\n"
+    @"function doWater(){if(Date.now()-A.last<800+Math.random()*450){return;}\n"
+    @"if(A.left<=0){P('WATER DONE left=0 ok='+A.waterOk+' -> signin');nextPhase('signin');return;}\n"
+    @"if(A.happy>=0&&A.cost>0&&A.happy<A.cost){P('WATER DONE no fert happy='+A.happy+' cost='+A.cost+' ok='+A.waterOk);nextPhase('signin');return;}\n"
+    @"if(A.waterOk>=30){P('WATER DONE cap 30');nextPhase('signin');return;}\n"
+    @"A.busy=1;A.busyAt=Date.now();A.last=Date.now();\n"
+    @"req('POST','/watering',{appId:APP,kps:getKps(),requestId:uuid(),waterTimes:1},null).then(function(r){A.busy=0;var j=r.json;\n"
+    @"if(j&&j.success){A.waterOk++;A.left--;if(A.cost>0){A.happy-=A.cost;}if(A.waterOk%5===0||A.left===0||A.waterOk<=3){P('WATER ok #'+A.waterOk+' left='+A.left+' happy='+A.happy);}}\n"
+    @"else{A.waterFail++;P('WATER FAIL '+short(r)+' waterOk='+A.waterOk);nextPhase('signin');}});}\n"
+    @"function doSignin(){A.busy=1;A.busyAt=Date.now();\n"
+    @"req('GET','/task/querySignIn',null,null).then(function(r){A.busy=0;var j=r.json;var d=j&&j.data;\n"
+    @"if(d&&d.todayCompleted){P('SIGNIN already todayCompleted total='+d.totalCompletedDay);nextPhase('tasklist');return;}\n"
+    @"P('SIGNIN query '+short(r));\n"
+    @"getUtFor(A.signVar).then(function(ut){var rid=uuid();var txt=getKps()+ut+APP+rid;\n"
+    @"signText(txt).then(function(sg){if(!sg){P('SIGNIN no sign (skip)');nextPhase('tasklist');return;}\n"
+    @"req('POST','/task/triggerSignIn',{kps:getKps(),appId:APP,requestId:rid,sign:sg},null).then(function(r2){P('SIGNIN trigger '+short(r2));\n"
+    @"if(r2.json&&r2.json.success){nextPhase('tasklist');return;}\n"
+    @"A.busy=1;A.busyAt=Date.now();P('SIGNIN -> try H5 native module');\n"
+    @"h5Signin().then(function(res){if(res){P('SIGNIN H5 '+(res.ok?'ok':'fail '+res.code+' '+JSON.stringify(res.j||{}).slice(0,140)));}A.busy=0;nextPhase('tasklist');});});});});});}\n"
+    @"function doTasklist(){A.busy=1;A.busyAt=Date.now();\n"
+    @"req('GET','/task/queryTaskList',null,null).then(function(r){A.busy=0;var j=r.json;var vs=(j&&j.data&&j.data.values)||[];\n"
+    @"if(!vs.length){P('TASKS empty '+short(r));nextPhase('done');return;}\n"
+    @"var todo=[],claim=[];var st={};var ui=[];\n"
+    @"for(var i=0;i<vs.length;i++){var t=vs[i];var s=String(t.state);st[s]=(st[s]||0)+1;\n"
+    @"ui.push({n:String(t.name||''),s:t.state,p:t.progress,t:t.target});\n"
+    @"if(t.state===1){if(!(A.skipIds&&A.skipIds[t.id]))claim.push(t);}\n"
+    @"else if(t.state===0){if(t.event!=='store'&&!(A.skipIds&&A.skipIds[t.id]))todo.push(t);}}\n"
+    @"var ss=[];for(var k in st){ss.push(k+':'+st[k]);}\n"
+    @"P('TASKS n='+vs.length+' states='+ss.join(',')+' todo='+todo.length+' claim='+claim.length+' round='+(A.cycle||0)+' skipped='+((A.skipped&&A.skipped.length)||0));\n"
+    @"if(todo.length===0&&claim.length===0){P('TASKS no more todo/claim, skipped='+JSON.stringify((A.skipped||[]).map(function(x){return x.n;})).slice(0,180));}\n"
+    @"A.allTasks=vs;A.uiTasks=ui;\n"
+    @"for(var q=0;q<todo.length&&q<40;q++){P('T0['+q+'] id='+todo[q].id+' ev='+todo[q].event+' '+String(todo[q].name||'').slice(0,18)+' p='+todo[q].progress+'/'+todo[q].target);}\n"
+    @"for(var q2=0;q2<claim.length;q2++){setClaimable(claim[q2]);}\n"
+    @"A.todo=todo;A.tCur=0;A.cCur=0;nextPhase('complete');});}\n"
+    @"function ownTrig(t,type){\n"
+    @"return getUtFor(A.signVar).then(function(ut){var rid=uuid();var txt=getKps()+ut+APP+t.id+type+rid;\n"
+    @"return signText(txt).then(function(sg){if(!sg){return {ok:false,code:'NO_SIGN',j:null};}\n"
+    @"return req('POST','/task/triggerTask',{kps:getKps(),appId:APP,taskId:t.id,type:type,requestId:rid,salt:SALT,sign:sg},null).then(function(r){return {ok:!!(r.json&&r.json.success),code:(r.json&&r.json.code)||'',j:r.json,raw:r};});});});\n"
+    @"}\n"
+    @"function trig(t,type){\n"
+    @"return h5Trig(t,type).then(function(res){\n"
+    @"if(res){if(!A.h5Used){A.h5Used=1;P('TRIG via H5 module (first)');}return {ok:!!res.ok,code:res.code||'',j:res.j,raw:{status:200,json:res.j,raw:''}};}\n"
+    @"P('TRIG H5 unavailable -> own sign');\n"
+    @"return ownTrig(t,type);\n"
+    @"});}\n"
+    @"function doComplete(){if(A.tCur>=A.todo.length){P('COMPLETE finished ok='+A.compOk+' fail='+A.compFail);nextPhase('award');return;}\n"
+    @"if(Date.now()-A.last<2200+Math.random()*1800){return;}\n"
+    @"var t=A.todo[A.tCur];A.last=Date.now();A.busy=1;A.busyAt=Date.now();\n"
+    @"trig(t,'complete').then(function(res){A.busy=0;var j=res.j;var cur=j&&j.data&&j.data.curTask;\n"
+    @"if(res.ok){A.compOk++;A.tCur++;\n"
+    @"var st=cur?cur.state:'?';P('COMPLETE ok id='+t.id+' '+String(t.name||'').slice(0,14)+' state='+st+(cur&&cur.dayTimes?' day='+cur.dayTimes.progress+'/'+cur.dayTimes.target:''));if(cur&&(cur.state===3||(cur.state===0&&!(cur.dayTimes&&cur.dayTimes.progress>0)))){A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'state'+cur.state});P('COMPLETE no-repeat -> skip id='+t.id+' state='+cur.state);}\n"
+    @"if(cur&&cur.state===1){setClaimable(t);}\n"
+    @"if(cur&&cur.dayTimes&&cur.dayTimes.target>0){var last=A.adProg[t.id]||0;var pr=cur.dayTimes.progress||0;A.adCnt[t.id]=(A.adCnt[t.id]||0)+1;if(pr>last&&pr<cur.dayTimes.target&&A.adCnt[t.id]<15){A.adProg[t.id]=pr;A.todo.push(t);P('AD repeat id='+t.id+' '+String(t.name||'').slice(0,12)+' '+pr+'/'+cur.dayTimes.target+' (queued)');}else{A.adProg[t.id]=pr;P('AD stop id='+t.id+' pr='+pr+'/'+cur.dayTimes.target+' cnt='+(A.adCnt[t.id]||0));}}}\n"
+    @"else if(res.code.indexOf('SIGN')>=0&&A.signVar<3){A.signVar++;lsSet('ucaf_utvar',String(A.signVar));P('SIGN_INVALID -> switch ut variant '+A.signVar+' (retry same task)');}\n"
+    @"else{A.compFail++;A.tCur++;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:res.code});P('COMPLETE fail id='+t.id+' '+String(t.name||'').slice(0,14)+' code='+res.code+' '+short(res.raw));}});}\n"
+    @"function doAward(){if(A.cCur>=A.claim.length){P('AWARD finished ok='+A.claimOk+' fail='+A.claimFail+' waterRound='+(A.cycle||0)+' taskRound='+(A.rounds||0));var g2=(A.farmGain||0);var lg=A.lastGain||0;var work=(A.compOk||0)+(A.claimOk||0);if((A.cycle||0)<12&&g2>lg){A.lastGain=g2;A.cycle=(A.cycle||0)+1;P('AWARD got fert +'+(g2-lg)+' total='+g2+' -> back to water round='+A.cycle);nextPhase('home');return;}if((A.rounds||0)<12&&work>(A.lastWork||0)){A.lastWork=work;A.rounds=(A.rounds||0)+1;P('AWARD refresh tasklist round='+A.rounds+' (no new fert)');nextPhase('tasklist');return;}P('AWARD stop loop: no more fert to claim');nextPhase('drawgift');return;}\n"
+    @"if(Date.now()-A.last<1800+Math.random()*1500){return;}\n"
+    @"var t=A.claim[A.cCur];A.last=Date.now();A.busy=1;A.busyAt=Date.now();\n"
+    @"trig(t,'award').then(function(res){A.busy=0;var j=res.j;\n"
+    @"if(res.ok){A.claimOk++;A.cCur++;var pz='';try{var pl=(j&&j.data&&j.data.prizes)||[];for(var pi=0;pi<pl.length;pi++){var ri=pl[pi]&&pl[pi].rewardItem;if(ri&&ri.amount){A.farmGain=(A.farmGain||0)+ri.amount;}}pz=JSON.stringify(pl).slice(0,140);}catch(e){}P('AWARD ok id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes='+pz);}\n"
+    @"else if(res.code.indexOf('SIGN')>=0&&A.signVar<3){A.signVar++;lsSet('ucaf_utvar',String(A.signVar));P('SIGN_INVALID(award) -> switch ut variant '+A.signVar);}\n"
+    @"else{A.claimFail++;A.cCur++;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award '+res.code});P('AWARD fail id='+t.id+' '+String(t.name||'').slice(0,14)+' code='+res.code+' '+short(res.raw));}});}\n"
+    @"function doDrawGift(){A.busy=1;A.busyAt=Date.now();var tt='TOMORROW_GIFT';\n"
+    @"var m=h5mod(7802);\n"
+    @"if(m&&typeof m.Ue==='function'){\n"
+    @"Promise.resolve(m.Ue(getKps(),tt)).then(function(j){A.busy=0;P('DRAWGIFT(H5) '+(j&&j.success?'ok':'fail code='+(j&&j.code||''))+' data='+JSON.stringify((j&&j.data)||{}).slice(0,120));nextPhase('visit');},function(e){A.busy=0;P('DRAWGIFT(H5) fail '+(e&&e.code||'')+' '+JSON.stringify(e||{}).slice(0,120));nextPhase('visit');});\n"
+    @"return;}\n"
+    @"var rid=uuid();\n"
+    @"getUtFor(A.signVar).then(function(ut){var txt=getKps()+ut+APP+rid+tt;return signText(txt).then(function(sg){if(!sg){return {ok:false,code:'NO_SIGN'};}return req('POST','/task/drawCustomTaskAward',{kps:getKps(),appId:APP,requestId:rid,taskType:tt,salt:SALT,sign:sg},null).then(function(r){return {ok:!!(r.json&&r.json.success),code:(r.json&&r.json.code)||'',raw:r};});});}).then(function(res){A.busy=0;P('DRAWGIFT '+(res.ok?'ok':'fail '+res.code+' '+short(res.raw))+' '+(res.raw&&res.raw.json&&res.raw.json.data?JSON.stringify(res.raw.json.data).slice(0,100):''));nextPhase('visit');});\n"
+    @"}\n"
+    @"function visitable(t){if(!t||!t.url){return false;}var u=String(t.url);if(u.indexOf('quark_baba_farm')>=0){return false;}return u.indexOf('http://')===0||u.indexOf('https://')===0;}\n"
+    @"function getVisited(){var o=null;try{o=JSON.parse(lsGet('ucaf_visited','null'));}catch(e){}if(!o||o.day!==todayStr()||!o.ids){o={day:todayStr(),ids:[]};}return o;}\n"
+    @"function saveVisited(o){lsSet('ucaf_visited',JSON.stringify(o));}\n"
+    @"function doVisit(){\n"
+    @"if(A.busy){return;}\n"
+    @"var v=getVisited();\n"
+    @"if(v.ids.length>=6){P('VISIT daily cap 6 reached');nextPhase('done');return;}\n"
+    @"for(var i=0;i<A.allTasks.length;i++){var t=A.allTasks[i];if(t.state!==0){continue;}if(!visitable(t)){continue;}if(v.ids.indexOf(String(t.id))>=0){continue;}\n"
+    @"v.ids.push(String(t.id));saveVisited(v);\n"
+    @"A.busy=1;A.busyAt=Date.now();\n"
+    @"lsSet('ucaf_back_at',String(Date.now()+14000));lsSet('ucaf_back_url',location.href);\n"
+    @"try{window.name='__ucaf|'+(Date.now()+14000)+'|'+location.href;}catch(e){}\n"
+    @"P('VISIT #'+v.ids.length+' id='+t.id+' '+String(t.name||'').slice(0,16)+' url='+String(t.url).slice(0,100));\n"
+    @"location.href=t.url;return;}\n"
+    @"P('VISIT none left');\n"
+    @"nextPhase('done');\n"
+    @"}\n"
+    @"function doDone(){if(A.uiMsg!=='今日已完成'){A.uiMsg='今日已完成';}lsSet('ucaf_done_day',todayStr()+'|'+VER);\n"
+    @"if(!A.doneLogged){A.doneLogged=1;P('ALL DONE waterOk='+A.waterOk+' compOk='+A.compOk+'/'+A.compFail+' claimOk='+A.claimOk+'/'+A.claimFail);}\n"
+    @"if(!A.jumpAt&&lsGet('ucaf_jump_coin','1')!=='0'){A.jumpAt=Date.now();P('FARM done -> jump COIN page in 3s');setTimeout(function(){try{location.href=COIN_URL;}catch(e){}},3000);}}\n"
+    @"window.__ucafSetEnabled=function(v){v=v?1:0;if(window.__ucafEnabled===v){return;}window.__ucafEnabled=v;P('EN='+v);};\n"
+    @"window.__ucafReset=function(){P('RESET');A.phase='boot';A.tick=0;A.busy=0;A.tCur=0;A.cCur=0;A.todo=[];A.claim=[];A.allTasks=[];A.uiTasks=[];A.uiMsg='';A.waterOk=0;A.compOk=0;A.compFail=0;A.claimOk=0;A.claimFail=0;A.waterFail=0;lsDel('ucaf_done_day');lsDel('ucaf_visited');};\n"
+    @"window.__ucafUI=function(){try{\n"
+    @"if(isCoin()){\n"
+    @"var C=A.coin||{};var en=(window.__ucafEnabled===0?'[关]':'[开]');\n"
+    @"var cs='夸克金币 v3.0 '+en+'\\n';\n"
+    @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
+    @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
+    @"if(C.boot){cs+='开始: '+new Date(C.start).toTimeString().slice(0,8)+'\\n';}\n"
+    @"var cur=C.tasks&&C.tasks[C.ti];\n"
+    @"cs+='当前: '+(cur?(String(cur.name||'').slice(0,16)+' #'+cur.id):'-')+'\\n';\n"
+    @"cs+='-- 金币任务队列 --\\n';\n"
+    @"var ct=C.tasks||[];\n"
+    @"for(var i2=0;i2<ct.length&&i2<30;i2++){var t2=ct[i2];var st2=t2.state===0?'未完成':(t2.state===1?'待领奖':(t2.state===2?'已领取':(t2.state===3?'已完成':'S'+t2.state)));\n"
+    @"var mk2=i2<(C.ti||0)?'[ok]':(i2===(C.ti||0)?'>>':'  ');\n"
+    @"var dt2=t2.dayTimes?('  进度'+t2.dayTimes.progress+'/'+t2.dayTimes.target):'';\n"
+    @"cs+=mk2+(i2+1)+'. ['+st2+'] '+String(t2.name||'').slice(0,16)+' #'+t2.id+dt2+'\\n';}\n"
+    @"if(!ct.length){cs+='(尚未获取任务列表)\\n';}\n"
+    @"if(C.msg){cs+='最近: '+String(C.msg).slice(0,40)+'\\n';}\n"
+    @"return cs;\n"
+    @"}\n"
+    @"if(!isFarm()){return '';}\n"
+    @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
+    @"var s='夸克农场 v3.0 '+(window.__ucafEnabled===0?'[关]':'[开]')+'\\n';\n"
+    @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
+    @"s+='剩余施肥次数: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
+    @"s+='本轮施肥成功: '+A.waterOk+' 次  已领肥料: '+(A.farmGain||0)+'\\n';\n"
+    @"s+='任务完成 '+A.compOk+'/失败 '+A.compFail+'  领奖 '+A.claimOk+'/失败 '+A.claimFail+'\\n';\n"
+    @"s+='-- 农场任务列表 --\\n';\n"
+    @"for(var i=0;i<A.uiTasks.length&&i<30;i++){var t=A.uiTasks[i];var st=t.s===0?'未完成':(t.s===1?'待领奖':(t.s===2?'已领取':(t.s===7?'已结束':('S'+t.s))));s+=(i+1)+'. ['+st+'] '+String(t.n).slice(0,12)+' '+t.p+'/'+t.t+'\\n';}\n"
+    @"if(!A.uiTasks.length){s+='(尚未获取任务列表)\\n';}\n"
+    @"if(A.skipped&&A.skipped.length){s+='-- 已跳过任务 '+A.skipped.length+' 个 --\\n';for(var si=0;si<A.skipped.length&&si<8;si++){s+='- '+A.skipped[si].n+' ('+A.skipped[si].why+')\\n';}}\n"
+    @"return s;\n"
+    @"}catch(e){return 'UI ERR '+e;}};\n"
+    @"window.__ucafTick=function(){try{A.tick++;\n"
+    @"if(A.tick%12===0&&!A.busy&&isFarm()){P('HB phase='+A.phase+' tick='+A.tick+' en='+(window.__ucafEnabled===0?'0':'1')+' left='+A.left+' url='+String(location.href||'').slice(0,70));}\n"
+    @"if(checkBack()){return;}\n"
+    @"if(window.__ucafEnabled===0){return;}\n"
+    @"if(isCoin()&&A.coin&&A.coin.done){return;}\n"
+    @"if((isFarm()||isCoin())&&!(isFarm()&&A.phase==='done')&&!lockOk()){A.uiMsg='另一窗口运行中';return;}\n"
+    @"if(A.busy){if(Date.now()-A.busyAt>30000){A.busy=0;P('busy watchdog reset');}else{return;}}\n"
+    @"switch(A.phase){\n"
+    @"case 'boot':doBoot();break;\n"
+    @"case 'home':doHome();break;\n"
+    @"case 'water':doWater();break;\n"
+    @"case 'signin':doSignin();break;\n"
+    @"case 'tasklist':doTasklist();break;\n"
+    @"case 'complete':doComplete();break;\n"
+    @"case 'award':doAward();break;\n"
+    @"case 'drawgift':doDrawGift();break;\n"
+    @"case 'visit':doVisit();break;\n"
+    @"case 'coin':doCoin();break;\n"
+    @"case 'done':doDone();break;\n"
+    @"default:break;}\n"
+    @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
+    @"P('UCAutoFarm v3.0 JS installed');\n"
+    @"})();\n"
+        ];
+    });
+    return js;
+}
+
+static void QKAttach(id obj) {
+    if (!obj) return;
+    if ([obj isKindOfClass:[WKWebView class]]) {
+        if (!qkWebViews) qkWebViews = [NSHashTable weakObjectsHashTable];
+        [qkWebViews addObject:obj];
+        QKLog([NSString stringWithFormat:@"attach WKWebView %p (%@)", obj, NSStringFromClass([obj class])]);
+    }
+}
+
+static void QKScanForWebViews(void) {
+    if (!qkWebViews) qkWebViews = [NSHashTable weakObjectsHashTable];
+    NSMutableArray *stack = [NSMutableArray array];
+    for (UIWindow *w in [UIApplication sharedApplication].windows) [stack addObject:w];
+    int guard = 0;
+    while (stack.count && guard++ < 4000) {
+        UIView *v = [stack lastObject]; [stack removeLastObject];
+        if ([v isKindOfClass:[WKWebView class]]) [qkWebViews addObject:(id)v];
+        for (UIView *s in v.subviews) [stack addObject:s];
+    }
+}
+
+static void QKPump(void) {
+    NSArray *wvs = [qkWebViews allObjects];
+    if (!wvs.count) return;
+    for (WKWebView *wv in wvs) {
+        @try {
+            [wv evaluateJavaScript:@"(function(){try{return (window.__qkafInstalled?1:0)+'|'+String(location.href||'')}catch(e){return '0|'}})()"
+                 completionHandler:^(id result, NSError *err) {
+                if (![result isKindOfClass:[NSString class]]) return;
+                NSArray *parts = [(NSString *)result componentsSeparatedByString:@"|"];
+                NSString *inst = parts.count ? parts[0] : @"0";
+                NSString *curUrl = parts.count > 1 ? parts[1] : @"";
+                if (![curUrl hasPrefix:@"http"]) return;
+                if (![inst isEqualToString:@"1"]) {
+                    [wv evaluateJavaScript:QKInjectJS() completionHandler:^(id r2, NSError *e2) {
+                        if (e2) QKLog([NSString stringWithFormat:@"inject err %@", e2.localizedDescription]);
+                    }];
+                    return;
+                }
+                [wv evaluateJavaScript:@"try{window.__qkafTick&&window.__qkafTick()}catch(e){}" completionHandler:nil];
+                [wv evaluateJavaScript:[NSString stringWithFormat:@"try{window.__qkafSetEnabled&&window.__qkafSetEnabled(%d)}catch(e){}", qkafEnabled ? 1 : 0] completionHandler:nil];
+                [wv evaluateJavaScript:@"(function(){try{var l=(window.__qkafLog&&window.__qkafLog.length)?window.__qkafLog.join('\\n'):'';window.__qkafLog=[];return l;}catch(e){return '';}})()"
+                     completionHandler:^(id logres, NSError *le) {
+                    if ([logres isKindOfClass:[NSString class]] && [(NSString *)logres length] > 0) {
+                        for (NSString *ln in [(NSString *)logres componentsSeparatedByString:@"\n"]) {
+                            if (ln.length) QKLog([@"JS>> " stringByAppendingString:ln]);
+                        }
+                    }
+                }];
+            }];
+        } @catch (NSException *ex) {
+            QKLog([NSString stringWithFormat:@"pump ex %@", ex]);
+        }
+    }
+}
+
+__attribute__((constructor)) static void UCAutoFarmInit(void) {
+    qkWebViews = [NSHashTable weakObjectsHashTable];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
+    else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.0 loaded | enabled=%d ===", qkafEnabled]);
+
+    Class wk = [WKWebView class];
+    Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
+    if (m1 && !qkOrigInitFrameConfig) {
+        qkOrigInitFrameConfig = method_getImplementation(m1);
+        method_setImplementation(m1, imp_implementationWithBlock(^id(id self, CGRect frame, id config) {
+            id obj = ((id (*)(id, SEL, CGRect, id))qkOrigInitFrameConfig)(self, @selector(initWithFrame:configuration:), frame, config);
+            QKAttach(obj);
+            return obj;
+        }));
+    }
+    Method m2 = class_getInstanceMethod(wk, @selector(initWithConfiguration:));
+    if (m2 && !qkOrigInitConfig) {
+        qkOrigInitConfig = method_getImplementation(m2);
+        method_setImplementation(m2, imp_implementationWithBlock(^id(id self, id config) {
+            id obj = ((id (*)(id, SEL, id))qkOrigInitConfig)(self, @selector(initWithConfiguration:), config);
+            QKAttach(obj);
+            return obj;
+        }));
+    }
+
+    static NSTimer *timer = nil;
+    if (!timer) {
+        timer = [NSTimer timerWithTimeInterval:0.8 repeats:YES block:^(NSTimer *tm) { QKPump(); }];
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    }
+    static NSTimer *scanTimer = nil;
+    if (!scanTimer) {
+        scanTimer = [NSTimer timerWithTimeInterval:3.0 repeats:YES block:^(NSTimer *tm) { QKScanForWebViews(); }];
+        [[NSRunLoop mainRunLoop] addTimer:scanTimer forMode:NSRunLoopCommonModes];
+    }
+    static NSTimer *uiTimer = nil;
+    if (!uiTimer) {
+        uiTimer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *tm) {
+            QKEnsureFloatWindow();
+            [[QKFloatCtl shared] refreshPanel];
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:uiTimer forMode:NSRunLoopCommonModes];
+    }
+    QKLog(@"=== hooks installed (WKWebView swizzle + 1.5s pump + float UI) ===");
+}
