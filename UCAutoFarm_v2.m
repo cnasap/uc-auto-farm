@@ -642,7 +642,7 @@ static NSString *UCInjectJS(void) {
     // 不再耗 14 秒 watching 超时。
     "if(window.__ucafPhase==='watching'&&/暂无广告填充|暂无广告|广告加载失败|没有更多广告|请稍后再试/.test(body)){"
     "if(window.__ucafCurKey&&window.__ucafTried&&window.__ucafTried[window.__ucafCurKey])window.__ucafTried[window.__ucafCurKey].n=Math.max(2,window.__ucafTried[window.__ucafCurKey].n);"
-    "window.__ucafPhase='idle';window.__ucafWatchStart=0;P('AD NO FILL -> switch task');}"
+    "window.__ucafPhase='idle';window.__ucafWatchStart=0;window.__ucafAdClosed=0;P('AD NO FILL -> switch task');}"
     "if(window.__ucafPhase==='watching'&&isFarm()){"
     "var done=false;"
     // v5.8：完成只认两个硬证据——页面自己发的 complete 请求成功、或进度数字真的变了。
@@ -662,9 +662,12 @@ static NSString *UCInjectJS(void) {
     // v6.0 日志 farm 页那次因时序错过 → REENTER SAME=0。放宽到 30s 保证下次 pump 必命中；
     // 消费后立即清 __ucafAdClosed，不会重复重进。
     "if(window.__ucafAdClosed&&Date.now()-window.__ucafAdClosed>800&&Date.now()-window.__ucafAdClosed<30000&&window.__ucafCurKey){"
-    "var rk=window.__ucafCurKey;if(window.__ucafTried&&window.__ucafTried[rk]){window.__ucafTried[rk].t=0;window.__ucafTried[rk].n=0;}"
-    "window.__ucafPhase='idle';window.__ucafWatchStart=0;window.__ucafAdClosed=0;window.__ucafTaskLast=0;"
-    "P('AD CLOSED -> REENTER SAME '+String(rk||'').slice(0,20));return;}"
+    "var rk=window.__ucafCurKey;window.__ucafPhase='idle';window.__ucafWatchStart=0;window.__ucafAdClosed=0;window.__ucafTaskLast=0;"
+    "if(!window.__ucafReenter)window.__ucafReenter={};var rn=window.__ucafReenter[rk]||0;"
+    "if(rn>=3){window.__ucafReenter[rk]=0;if(window.__ucafTried&&window.__ucafTried[rk])window.__ucafTried[rk].n=3;"
+    "P('AD CLOSED -> SWITCH (reenter limit '+rn+') '+String(rk||'').slice(0,20));}"
+    "else{window.__ucafReenter[rk]=rn+1;if(window.__ucafTried&&window.__ucafTried[rk]){window.__ucafTried[rk].t=0;window.__ucafTried[rk].n=0;}"
+    "P('AD CLOSED -> REENTER SAME ('+(rn+1)+') '+String(rk||'').slice(0,20));return;}}"
     // v4.4：页面就绪门控——进任务页先等 DOM 加载稳定，加载完成前不执行任何点击（含登录）。
     // 用户诉求：先进去等待加载，加载完成后再执行任务，而不是一进页面就一直弹登录。
     // 就绪条件：已登录证据>=2 且候选连续稳定>=2 次；或兜底等待>15 tick(30s)强制就绪。
@@ -825,7 +828,7 @@ static NSString *UCInjectJS(void) {
     "try{var _wk=[];for(var _k in window){try{if(/uc|web|bridge|jsb|sign|windvane|prompt|ali|sg|security|message/i.test(_k)&&_k.indexOf('__ucaf')<0)_wk.push(_k);}catch(e){}}"
     "P('WINKEYS '+_wk.join(',').slice(0,500));}catch(e){}"
     "try{if(window.webkit&&window.webkit.messageHandlers){try{P('MSGHANDLERS '+Object.keys(window.webkit.messageHandlers).join(','));}catch(e){P('mhErr '+e);}}}catch(e){}"
-    "P('INSTALLED v6.1 '+location.href);"
+    "P('INSTALLED v6.2 '+location.href);"
     "})();";
 }
 
@@ -2006,7 +2009,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v6.1 (reenter window + strict hclick + version) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v6.2 (reenter limit + nofill switch) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
