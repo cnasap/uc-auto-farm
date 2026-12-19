@@ -8,6 +8,12 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v5.1（2026-12-19）：【系统 event 构造真触摸】v5.0 日志 `NATIVE EVENT build FAILED: allTouches=0`——
+ *   `[UIEvent new]` 自建事件在 iOS14 即使用私有 _setTouches: + object_setIvar 仍写不进 touches；
+ *   且 `NATIVE CTRL ACTIONS fired` 说明 target-action 被调用了却仍不切页。改用系统维护的
+ *   `[[UIApplication sharedApplication] _touchesEvent]`（内部 _touches 是合法 NSMutableSet，
+ *   系统 touch 事件都复用它），往里 addObject 后 sendEvent，走真正的 hitTest 响应链。
+ *   新增 ucGetIvarDeep 读 ivar；保留自建兜底 + v5.0 严格判定。
  * v5.0（2026-12-19）：【修复空事件根因】v4.9 日志三条 `NATIVE KVC unavailable UIEvent._type/_touches/_window`
  *   铁证：iOS14 的 UIEvent 不支持 KVC 设这些 key，sendEvent 发出的是【空事件】(allTouches=0)，
  *   UC tab 收不到任何触摸 → 每 26s 点「我的」但页面始终首页；且 real=1 是假成功(没抛异常就 return YES)，
@@ -717,26 +723,66 @@ static BOOL ucSetIvarDeep(id obj, NSString *name, id val) {
     }
     return NO;
 }
+// v5.1：沿继承链读 ivar（配套 ucMakeTouchEvent 取系统 event 的可变 touches 容器）
+static id ucGetIvarDeep(id obj, NSString *name) {
+    Class cls = object_getClass(obj);
+    while (cls) {
+        Ivar iv = class_getInstanceVariable(cls, [name UTF8String]);
+        if (iv) return object_getIvar(obj, iv);
+        cls = class_getSuperclass(cls);
+    }
+    return nil;
+}
 
-// v5.0：构造真正带 touches 的 UIEvent。返回 nil 表示失败（调用方必须放弃 real 判定，走 target-action 兜底）。
+// v5.1：构造真正带 touches 的 UIEvent。
+// v5.0 日志铁证：`[UIEvent new]` 自建事件即使用私有 _setTouches: + object_setIvar 仍 allTouches=0
+// （iOS14 上自建 UIEvent 的 touches 内部容器未初始化，写不进去）。正确做法是用系统维护的
+// `[[UIApplication sharedApplication] _touchesEvent]`：它内部的 _touches 是合法的 NSMutableSet，
+// 系统 touch 事件都复用它。往里 addObject 后再 sendEvent，才能被 hitTest 视图响应链收到。
 static UIEvent *ucMakeTouchEvent(UITouch *touch, UIWindow *win) {
     NSSet *touches = [NSSet setWithObject:touch];
-    UIEvent *ev = [UIEvent new];
+    UIApplication *app = [UIApplication sharedApplication];
+
+    // 首选：系统 _touchesEvent（内部结构完整）
+    UIEvent *ev = nil;
+    if ([app respondsToSelector:@selector(_touchesEvent)]) {
+        @try {
+            ev = ((UIEvent *(*)(id, SEL))objc_msgSend)(app, @selector(_touchesEvent));
+        } @catch (NSException *e) { ev = nil; }
+    }
+    if (ev) {
+        // 系统 event 的 _touches 是 NSMutableSet，直接加；先清掉系统残留 touch 避免串扰
+        NSMutableSet *ms = (NSMutableSet *)ucGetIvarDeep(ev, @"_touches");
+        if (![ms isKindOfClass:[NSMutableSet class]]) ms = (NSMutableSet *)ucGetIvarDeep(ev, @"_touchesListView");
+        if ([ms isKindOfClass:[NSMutableSet class]]) {
+            [ms removeAllObjects];
+            [ms addObject:touch];
+        } else {
+            // 少数系统版本拿不到可变容器，退回私有 setter / ivar 写
+            if ([ev respondsToSelector:@selector(_setTouches:)]) {
+                @try { ((void (*)(id, SEL, id))objc_msgSend)(ev, @selector(_setTouches:), touches); } @catch (NSException *e) {}
+            }
+            if ([[ev allTouches] count] == 0) ucSetIvarDeep(ev, @"_touches", touches);
+        }
+        ucSetIvarDeep(ev, @"_window", win);
+        if ([[ev allTouches] count] > 0) {
+            static BOOL logged = NO;
+            if (!logged) { logged = YES; UCLog(@"NATIVE EVENT via system _touchesEvent touches=%lu", (unsigned long)[[ev allTouches] count]); }
+            return ev;
+        }
+        UCLog(@"NATIVE EVENT system _touchesEvent has 0 touches, fallback to new");
+    } else {
+        UCLog(@"NATIVE EVENT no _touchesEvent selector, fallback to new");
+    }
+
+    // 兜底：自建（v5.0 逻辑，多半仍失败，但保留不亏）
+    ev = [UIEvent new];
     if (!ev) return nil;
-    // 优先：私有 setter（iOS 上 UIEvent 有 _setTouches: / _setWindow:）
-    BOOL setT = NO;
     if ([ev respondsToSelector:@selector(_setTouches:)]) {
-        @try { ((void (*)(id, SEL, id))objc_msgSend)(ev, @selector(_setTouches:), touches); setT = YES; }
-        @catch (NSException *e) {}
+        @try { ((void (*)(id, SEL, id))objc_msgSend)(ev, @selector(_setTouches:), touches); } @catch (NSException *e) {}
     }
-    if ([ev respondsToSelector:@selector(_setWindow:)]) {
-        @try { ((void (*)(id, SEL, id))objc_msgSend)(ev, @selector(_setWindow:), win); } @catch (NSException *e) {}
-    }
-    // 兜底：直接写 ivar（KVC 不合规但 ivar 客观存在）
-    if (!setT || [[ev allTouches] count] == 0) ucSetIvarDeep(ev, @"_touches", touches);
-    if ([[ev allTouches] count] == 0) ucSetIvarDeep(ev, @"_touchesListView", touches);
+    ucSetIvarDeep(ev, @"_touches", touches);
     ucSetIvarDeep(ev, @"_window", win);
-    // 严格验证：touches 为空就是空事件，绝不能当成功
     NSUInteger n = [[ev allTouches] count];
     if (n == 0) {
         static BOOL warned = NO;
@@ -1563,7 +1609,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.0 (fix empty UIEvent: object_setIvar touches + strict success + target-action fallback) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.1 (system _touchesEvent for real touch + target-action fallback) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
