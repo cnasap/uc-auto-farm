@@ -8,6 +8,12 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v4.4（2026-12-19）：
+ *   - 进任务页先等 DOM 加载稳定（loggedInEvidence>=2 且候选稳定），再执行任务；不再一进页就狂点登录。
+ *   - 依据抓包 1.har：服务端已返回已登录用户态、hasAuthorized=false 触发绑定引导层；
+ *     「同意并登录」一律 DOM 隐藏、绝不点击（点它会触发登录失败）。
+ *   - 禁止跳转外部 APP：原生 hook UIApplication openURL + H5 拦截 a/location 自定义 scheme；
+ *     受悬浮开关控制（开=拦截，关=放行）。
  * 底座：UCAutoFarm v1.1（WKWebView pre-init JS 注入 + 状态机）
  * 合并来源：
  *   [1] goodbyeads（CydiaSubstrate 去广告版）—— 移植其核心 hook 到原生 runtime：
@@ -246,6 +252,52 @@ static void installNSURLHook(void) {
     }
 }
 
+#pragma mark - 模块2b：禁止跳转其他 APP（v4.4，受悬浮开关控制）
+
+// 用户要求：任务进行中（开关开）禁止 UC 跳到淘宝/支付宝等外部 APP；开关关闭则完全放行。
+// 判定：只拦非 http(s) 的 custom scheme（taobao:// alipays:// weixin:// openapp.jdmobile:// 等），
+// 放行 http/https（页面内导航）、系统能力(mailto/tel/sms)、以及 UC 自身 scheme。
+static BOOL UCShouldBlockExternalJump(NSURL *url) {
+    if (!ucafEnabled) return NO;                       // 开关关闭 → 取消控制，全部放行
+    if (!url) return NO;
+    NSString *scheme = [[url scheme] lowercaseString];
+    if (!scheme.length) return NO;
+    if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) return NO;
+    NSArray *allow = @[@"mailto", @"tel", @"sms", @"data", @"about", @"file",
+                       @"ucweb", @"ucbrowser", @"ubrowser", @"uc"];
+    for (NSString *a in allow) if ([scheme isEqualToString:a]) return NO;
+    NSString *full = [url absoluteString] ?: @"";
+    UCLog([NSString stringWithFormat:@"BLOCK external app jump scheme=%@ url=%@", scheme, [full substringToIndex:MIN((NSUInteger)120, full.length)]]);
+    return YES;
+}
+
+static IMP origOpenURLOptions = NULL;
+static IMP origOpenURL = NULL;
+static void installOpenURLHook(void) {
+    // iOS 10+ 主路径：openURL:options:completionHandler:
+    Method m1 = class_getInstanceMethod([UIApplication class], @selector(openURL:options:completionHandler:));
+    if (m1 && !origOpenURLOptions) {
+        origOpenURLOptions = method_getImplementation(m1);
+        method_setImplementation(m1, imp_implementationWithBlock(^BOOL(id self, NSURL *url, NSDictionary *opts, id completion) {
+            if (UCShouldBlockExternalJump(url)) {
+                if (completion) { void (^cb)(BOOL) = (void (^)(BOOL))completion; cb(NO); }
+                return NO;
+            }
+            return ((BOOL (*)(id, SEL, NSURL *, NSDictionary *, id))origOpenURLOptions)(self, @selector(openURL:options:completionHandler:), url, opts, completion);
+        }));
+    }
+    // 旧路径兜底：openURL:
+    Method m2 = class_getInstanceMethod([UIApplication class], @selector(openURL:));
+    if (m2 && !origOpenURL) {
+        origOpenURL = method_getImplementation(m2);
+        method_setImplementation(m2, imp_implementationWithBlock(^BOOL(id self, NSURL *url) {
+            if (UCShouldBlockExternalJump(url)) return NO;
+            return ((BOOL (*)(id, SEL, NSURL *))origOpenURL)(self, @selector(openURL:), url);
+        }));
+    }
+    UCLog(@"swizzled UIApplication openURL (block external app jump while enabled)");
+}
+
 #pragma mark - 模块3：WKWebView JS 注入 + 自动点击状态机（v1.1 底座 + AntForestPort 思路）
 
 static NSString *UCInjectJS(void) {
@@ -254,6 +306,8 @@ static NSString *UCInjectJS(void) {
     "if(typeof window.__ucafEnabled==='undefined')window.__ucafEnabled=1;"
     "if(typeof window.__ucafScene==='undefined')window.__ucafScene=0;"
     "window.__ucafLog=[];window.__ucafPhase='idle';window.__ucafRound=0;window.__ucafClicked={};window.__ucafNoMore=0;"
+    // v4.4：页面就绪门控 + 引导层隐藏状态（进任务页先等加载完成，绝不因绑定引导层点登录）
+    "window.__ucafPageReady=0;window.__ucafStable=0;window.__ucafLastCand=-1;window.__ucafWaitTicks=0;window.__ucafLoggedIn=0;"
     // v2.9：广告返回完成判定所需状态（原生跳过时间戳 + 进入广告时的任务计数快照）
     "window.__ucafNativeSkip=0;window.__ucafAdSig='';"
     // v3.0：任务轮换——按「任务行」去重，依次点每个任务，不再死盯第一个「去完成」
@@ -318,15 +372,29 @@ static NSString *UCInjectJS(void) {
     "var r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
     "var t1=fireTouch(e,x,y,'touchstart',1);var t2=fireTouch(e,x,y,'touchend',0);"
     "e.click();P('CLICK['+phase+'] '+t+' touch='+t1+'/'+t2);}catch(ex){P('clickErr '+ex);}}"
-    // v4.3：UC 的 H5 授权弹窗（一键绑定送大额肥料/同意并登录）不认合成事件（isTrusted=false），
-    // touch=1/1 派发成功也点不掉。用户实际已登录，此弹窗只是绑定引导层 → 直接移除 DOM，露出任务列表。
-    // 策略：从「同意并登录」按钮向上找祖先容器，命中含「绑定/同意并登录/大额肥料」且尺寸适中的浮层，display:none。
-    "function killDialog(btn){try{var n=btn;var hit=null;"
-    "for(var i=0;i<8&&n&&n.parentElement;i++){n=n.parentElement;"
+    // v4.4：已登录判定——用服务端下发的用户态 DOM 证据判断，不看「同意并登录」弹窗。
+    // 依据 1.har：farm.uc.cn/home 返回 data.userInfo(avatar/inviteCode/hasSubscribed=true/
+    // ucFarmHasAuth=true/firstLogin=false)，同时 hasAuthorized=false → H5 据此弹「同意并登录」绑定引导层。
+    // 即「实际已登录但引导层仍弹」。证据：头像图、邀请码、任务进度 x/y、肥料数、已登录态文案。
+    "function loggedInEvidence(){var b=document.body?(document.body.innerText||''):'';"
+    "var imgs=document.querySelectorAll('img');var av=0;"
+    "for(var i=0;i<imgs.length;i++){var s=(imgs[i].src||'');if(/avatar|getAvatar|userIdStrV2|alicdn\\.com\\/avatar/.test(s)){av=1;break;}}"
+    "var prog=/\\d+\\s*\\/\\s*\\d+/.test(b);"  // 任务进度 6/10 这类，说明任务列表已渲染
+    "var tasks=/看视频|看广告|待兑|去完成|领肥料|领元宝|肥料/.test(b);"
+    "var ev=(av?1:0)+(prog?1:0)+(tasks?1:0);"
+    "if(ev>=2)window.__ucafLoggedIn=1;"
+    "return ev;}"
+    // v4.4：隐藏绑定引导层。放宽条件（v4.3 因 txt.length<160/height<700 一直 kill miss）。
+    // 从「同意并登录」按钮向上找到含「同意并登录/绑定」的最小浮层（含遮罩），整层 display:none。
+    "function killDialog(btn){try{var n=btn,hit=null;"
+    "for(var i=0;i<10&&n&&n.parentElement;i++){n=n.parentElement;"
     "var txt=(n.innerText||'').replace(/\\s+/g,' ').trim();"
     "var rect=n.getBoundingClientRect();"
-    "if(/同意并登录|一键绑定|绑定淘宝/.test(txt)&&txt.length<160&&rect.width>150&&rect.height>80&&rect.height<700){hit=n;break;}}"
+    "if(/同意并登录|同意授权|同意并继续|一键登录|一键绑定|绑定淘宝|用户协议/.test(txt)&&txt.length<600&&rect.height>40&&rect.height<1200){hit=n;break;}}"
     "if(hit){hit.style.setProperty('display','none','important');hit.setAttribute('data-ucaf-killed','1');"
+    // 连带隐藏顶部/底部遮罩（常见 class 含 mask/overlay/modal/dialog）
+    "var ov=document.querySelectorAll('[class*=mask],[class*=overlay],[class*=modal],[class*=dialog],[class*=popup]');"
+    "for(var k=0;k<ov.length;k++){var oc=(ov[k].className||'');if(/mask|overlay|modal|dialog|popup/i.test(oc)){ov[k].style.setProperty('display','none','important');}}"
     "P('DIALOG killed tag='+hit.tagName+' h='+Math.round(hit.getBoundingClientRect().height));return 1;}"
     "P('DIALOG kill miss');return 0;}catch(e){P('DIALOG killErr '+e);return 0;}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
@@ -350,19 +418,27 @@ static NSString *UCInjectJS(void) {
     "else if(window.__ucafAdSig&&sig&&sig!==window.__ucafAdSig)done=true;"
     "if(done){window.__ucafRound++;window.__ucafPhase='idle';window.__ucafNativeSkip=0;window.__ucafAdSig='';"
     "P('ROUND '+window.__ucafRound+' DONE (ad returned)');return;}}"
+    // v4.4：页面就绪门控——进任务页先等 DOM 加载稳定，加载完成前不执行任何点击（含登录）。
+    // 用户诉求：先进去等待加载，加载完成后再执行任务，而不是一进页面就一直弹登录。
+    // 就绪条件：已登录证据>=2 且候选连续稳定>=2 次；或兜底等待>15 tick(30s)强制就绪。
+    "if(isFarm()&&window.__ucafPhase!=='watching'){var _n=cands().length;"
+    "if(_n===window.__ucafLastCand){window.__ucafStable++;}else{window.__ucafStable=0;window.__ucafLastCand=_n;}"
+    "window.__ucafWaitTicks++;var _ev=loggedInEvidence();"
+    "if(!window.__ucafPageReady){"
+    "if((_ev>=2&&window.__ucafStable>=2)||window.__ucafWaitTicks>15){window.__ucafPageReady=1;P('PAGE READY ev='+_ev+' stable='+window.__ucafStable+' wait='+window.__ucafWaitTicks);}"
+    "else{if(window.__ucafTickN%5===0)P('WAIT load ev='+_ev+' cand='+_n+' stable='+window.__ucafStable+' wait='+window.__ucafWaitTicks);return;}}}"
     "var cs=cands();"
-    // v3.5：首次进农场会弹「一键绑定送大额肥料 / 同意并登录 / 不同意」授权层，
-    // 不点掉任务列表根本不渲染（v3.4 日志 EL[0..4] 全是这个弹窗、TASKS=0）。
-    // v4.0：旧正则「一键绑定」先命中弹窗标题「一键绑定送大额肥料!」(长度9)就 return，
-    // 真正的按钮「同意并登录」(EL[3])永远轮不到 → 授权层关不掉、任务列表不渲染。
-    // 改为：只认明确的登录按钮文案，且排除标题特征（感叹号/肥料/元宝/奖励/大额/送）。
-    "if(isFarm()){var lg=null;"
+    // v4.4：登录/绑定引导层处理——依据 1.har，服务端已返回已登录用户态，
+    // hasAuthorized=false 触发 H5 弹「同意并登录/绑定淘宝」引导层；点它会触发登录失败（日志实证）。
+    // 策略：这种绑定引导层一律隐藏、绝不点击；只有纯「立即登录/一键登录」且无任何用户态证据时才点一次。
+    "if(isFarm()){var bind=null,realLogin=null;"
     "for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
-    "if(lt.length>8||/[!！]/.test(lt)||/肥料|元宝|奖励|大额|送/.test(lt))continue;"
-    "if(/同意并登录|同意授权|授权并登录|立即登录|同意并继续|一键登录/.test(lt)){lg=cs[li];break;}}"
-    "if(!lg)for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
-    "if(lt.length<=6&&!/[!！]/.test(lt)&&/一键绑定|绑定登录|去登录/.test(lt)){lg=cs[li];break;}}"
-    "if(lg){doClick(lg.e,lg.t,'login');killDialog(lg.e);window.__ucafLoginTried=Date.now();return;}}"
+    "if(lt.length>10||/[!！]/.test(lt)||/肥料|元宝|奖励|大额|送/.test(lt))continue;"
+    "if(/同意并登录|同意授权|授权并登录|同意并继续|一键绑定|绑定淘宝|绑定登录/.test(lt)){bind=cs[li];break;}}"
+    "for(var li=0;li<cs.length;li++){var lt=cs[li].t;"
+    "if(lt.length<=6&&/^(立即登录|一键登录|登录|马上登录)$/.test(lt)){realLogin=cs[li];break;}}"
+    "if(bind){killDialog(bind.e);P('BIND GUIDE hidden (no login click, ev='+(window.__ucafLoggedIn||0)+')');cs=cands();}"
+    "if(realLogin&&!window.__ucafLoggedIn&&Date.now()-(window.__ucafLoginTried||0)>30000){doClick(realLogin.e,realLogin.t,'login');window.__ucafLoginTried=Date.now();P('REAL LOGIN click');return;}}"
     // v3.0：领取 > 跳过/返回 > 任务列表（按任务行去重后轮流点）
     "var claim=null,skip=null,ads=[],seen={};"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
@@ -379,6 +455,18 @@ static NSString *UCInjectJS(void) {
     "window.__ucafAdSig=(body.match(/\\d+\\/\\d+/g)||[]).join(',');"
     "doClick(pick.e,pick.k,'ad');return;}"
     "}catch(e){P('tickErr '+e);}};"
+    // v4.4：H5 层禁止跳转外部 APP（开关开时才拦）。拦两类：①捕获阶段拦 <a href=自定义scheme>；
+    // ②hook location.assign/replace 与 iframe.src 赋值。只拦非 http(s)/非白名单的 custom scheme。
+    "function isExternalScheme(u){try{if(!u)return false;var m=String(u).match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);if(!m)return false;"
+    "var s=m[1].toLowerCase();if(s==='http'||s==='https')return false;"
+    "if(/^(mailto|tel|sms|data|about|file|javascript|ucweb|ucbrowser|ubrowser|uc)$/.test(s))return false;"
+    "return true;}catch(e){return false;}}"
+    "document.addEventListener('click',function(e){try{if(window.__ucafEnabled===0)return;var a=e.target;"
+    "while(a&&a.tagName&&a.tagName!=='A')a=a.parentElement;"
+    "if(a&&a.getAttribute){var h=a.getAttribute('href')||'';if(isExternalScheme(h)){e.preventDefault();e.stopPropagation();P('BLOCK a-jump '+h.slice(0,60));}}}catch(_e){}},true);"
+    "try{var _la=location.assign;location.assign=function(u){if(window.__ucafEnabled!==0&&isExternalScheme(u)){P('BLOCK assign '+String(u).slice(0,60));return;}return _la.apply(location,arguments);};"
+    "var _lr=location.replace;location.replace=function(u){if(window.__ucafEnabled!==0&&isExternalScheme(u)){P('BLOCK replace '+String(u).slice(0,60));return;}return _lr.apply(location,arguments);};}catch(_e){}"
+    "P('external-jump guard installed');"
     // v2.9：兜底从 30s 缩到 10s；正常路径由原生跳过通知/计数变化秒级完成
     "setInterval(function(){if(window.__ucafPhase==='watching'){P('watch-timeout reset');window.__ucafPhase='idle';}},10000);"
     "setInterval(window.__ucafTick,2000);"
@@ -1033,11 +1121,13 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.3 (kill login dialog DOM + filter hidden) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.4 (wait page ready + hide bind guide, no login click, block external app jump) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
     installNSURLHook();
+    // v4.4：禁止跳转外部 APP（受悬浮开关控制）
+    installOpenURLHook();
 
     // 模块3：WKWebView hook + JS 状态机
     Class wk = [WKWebView class];
