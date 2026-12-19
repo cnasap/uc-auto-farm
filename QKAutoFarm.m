@@ -381,7 +381,8 @@ static NSString *QKInjectJS(void) {
     @"P('COIN TMOD '+JSON.stringify(tm).slice(0,2600));\n"
     @"P('COIN tasks n='+arr.length+' :: '+arr.map(function(t){return t.id+':'+String(t.name||'').slice(0,10)+':s'+t.state+':'+(t.target||0)+':'+(t.taskType||'');}).slice(0,40).join(' | '));\n"
     @"var dl={};try{if(lsGet('qkcoin_dead_day','')===todayStr()){var da=lsGet('qkcoin_dead_ids','');if(da){da.split(',').forEach(function(v){if(v){dl[v]=1;}});}}}catch(e){}\n"
-    @"arr=arr.filter(function(t){if(dl[String(t.id)]){return false;}var nm=String(t.name||'');if(/砸蛋|金蛋/.test(nm)){return false;}if(t.state!==0&&t.state!==1){return false;}return true;});arr.sort(function(x,y){var sx=x.state===1?0:1,sy=y.state===1?0:1;if(sx!==sy){return sx-sy;}var px=/金币|现金|提现|签到/.test(String(x.name||''))?0:1,py=/金币|现金|提现|签到/.test(String(y.name||''))?0:1;return px-py;});C.tasks=arr;C.ti=0;P('COIN queue n='+arr.length+' :: '+arr.slice(0,20).map(function(t){return t.id+':'+String(t.name||'').slice(0,12)+':s'+t.state+':'+(t.target||0)+':'+(t.taskType||'');}).join(' | '));},function(e){C.busy=0;C.step=1;P('COIN fetchTaskModule ERR '+String((e&&e.message)||e||JSON.stringify(e)).slice(0,200));});\n"
+    @"var HD={};'1786365,1786461,1786462,1787982,1788063,1788105,1788327,1789649,1789701,1789705,1792181,1792382,1792587,1793643,1797267,1797282,1797302,4800102,4801092,4801610,4801621,4801623,4801624,4801626,4801629,4801649,4801906,4801959,4802642,4802644,4803371,4803781,4804789,4806000,4806497'.split(',').forEach(function(v){HD[v]=1;});\n"
+    @"arr=arr.filter(function(t){if(HD[String(t.id)]||dl[String(t.id)]){return false;}var nm=String(t.name||'');if(/砸蛋|金蛋/.test(nm)){return false;}if(t.state!==0&&t.state!==1){return false;}return true;});arr.sort(function(x,y){var sx=x.state===1?0:1,sy=y.state===1?0:1;if(sx!==sy){return sx-sy;}var px=/金币|现金|提现|签到/.test(String(x.name||''))?0:1,py=/金币|现金|提现|签到/.test(String(y.name||''))?0:1;return px-py;});C.tasks=arr;C.ti=0;P('COIN queue n='+arr.length+' :: '+arr.slice(0,20).map(function(t){return t.id+':'+String(t.name||'').slice(0,12)+':s'+t.state+':'+(t.target||0)+':'+(t.taskType||'');}).join(' | '));},function(e){C.busy=0;C.step=1;P('COIN fetchTaskModule ERR '+String((e&&e.message)||e||JSON.stringify(e)).slice(0,200));});\n"
     @"return;}\n"
     @"if(C.step!==1){return;}\n"
     @"if(C.ti>=C.tasks.length){C.done=1;P('COIN DONE gain='+(C.gain||0)+' budget='+(C.budget||0));return;}\n"
@@ -536,7 +537,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafReset=function(){P('RESET');A.phase='boot';A.tick=0;A.busy=0;A.tCur=0;A.cCur=0;A.todo=[];A.claim=[];A.allTasks=[];A.uiTasks=[];A.uiMsg='';A.waterOk=0;A.compOk=0;A.compFail=0;A.claimOk=0;A.claimFail=0;A.waterFail=0;lsDel('qkaf_done_day');lsDel('qkaf_visited');};\n"
     @"window.__qkafUI=function(){try{\n"
     @"if(!isFarm()){return '';}\n"
-    @"var s='夸克农场 v3.8 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
+    @"var s='夸克农场 v3.9 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
     @"s+='阶段: '+A.phase+'\\n';\n"
     @"s+='剩余施肥: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
     @"s+='浇水: '+A.waterOk+'  完成: '+A.compOk+'/'+A.compFail+'  领奖: '+A.claimOk+'/'+A.claimFail+'\\n';\n"
@@ -566,7 +567,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('QKAutoFarm v3.8 JS installed');\n"
+    @"P('QKAutoFarm v3.9 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -634,7 +635,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v3.8 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v3.9 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
