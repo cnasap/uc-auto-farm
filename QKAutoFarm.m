@@ -15,6 +15,7 @@
 // v2.2  加 BOOT/HB 心跳诊断日志（查是否 tick 在跑）；visit 跳过农场内部子任务；
 // v2.3  BOOT/HB 打印真实 location.href + title；isFarm 兜底放宽(解码URL/正则 baba farm)
 // v2.4  修 tick 前置 isFarm 拦截导致 doBoot 不执行；在夸克首页(m.quark.cn)自动跳转农场页；任务页浏览期间不跳转
+// v2.7  不再自己拼签名：通过页面 webpackChunk runtime 拿到 H5 的 require，调用 H5 自己的 7547(sign.A)/7417(Ve取ut)/5228(http.A.post) 发 triggerSignIn / triggerTask（URL参数uc_param_str+fve与H5一致），失败时才回退自签
 // v2.6  原生pump跳过about:blank空WebView(降噪)；visit回农场用 window.name 跨域携带回跳时间(修外链任务页回不来)；签到失败时自动点击H5页面“签到”按钮走H5原生流程并嗅探其请求
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
@@ -309,7 +310,7 @@ static NSString *QKInjectJS(void) {
     @"return arr.join('&');}\n"
     @"function req(method,path,body,extra){try{if(body&&method==='POST'){A.postCnt=(A.postCnt||0)+1;if(A.postCnt<=4||(body.sign&&A.postCnt%15===0)){P('MYBODY '+path+' '+JSON.stringify(body).slice(0,420));}}}catch(e){}var opt={method:method,credentials:'include',headers:{'Content-Type':'application/json','Accept':'*/*'}};if(body!==null&&typeof body!=='undefined'){opt.body=JSON.stringify(body);}\n"
     @"var url=HOST+path+'?'+qs(extra);\n"
-    @"try{window.__qkafMineFlag=1;}catch(e){}\n"
+    @"try{window.__qkafMineFlag=1;setTimeout(function(){try{window.__qkafMineFlag=0;}catch(e){}},60);}catch(e){}\n"
     @"return fetch(url,opt).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}return {status:r.status,json:j,raw:t};});}).catch(function(e){return {status:0,json:null,raw:String(e)};});}\n"
     @"function short(r){if(!r){return 'null';}var j=r.json;if(j){return 'st='+r.status+' ok='+j.success+' code='+(j.code||'')+' msg='+((j.msg||'')+'').slice(0,60);}return 'st='+r.status+' '+String(r.raw||'').slice(0,100);}\n"
     @"function setClaimable(t){for(var i=0;i<A.claim.length;i++){if(A.claim[i].id===t.id){return;}}A.claim.push(t);}\n"
@@ -322,6 +323,32 @@ static NSString *QKInjectJS(void) {
     @"var ba=parseInt(lsGet('qkaf_back_at','0'),10);\n"
     @"if(ba>0){if(Date.now()>=ba){var bu=lsGet('qkaf_back_url','');lsDel('qkaf_back_at');lsDel('qkaf_back_url');P('VISIT back -> farm');if(bu){location.href=bu;}else{history.back();}}return true;}\n"
     @"}catch(e){}return false;}\n"
+    @"var _wpReq=null;\n"
+    @"function getWp(){if(_wpReq){return _wpReq;}try{var arr=null;for(var k in window){if(k.indexOf('webpackChunk')===0){arr=window[k];break;}}if(arr&&arr.push){try{arr.push([['__qkafwp'],{},function(r){window.__qkafWpReq=r;}]);}catch(e){}if(window.__qkafWpReq){_wpReq=window.__qkafWpReq;P('WP ok');return _wpReq;}}}catch(e){P('WP err '+String(e).slice(0,60));}return null;}\n"
+    @"function h5mod(id){try{var r=getWp();if(!r){return null;}return r(id);}catch(e){P('H5MOD '+id+' err '+String(e).slice(0,60));return null;}}\n"
+    @"function h5ut(uc){return Promise.resolve(uc.Ve({params:'ut'})).then(function(d){var u='';try{u=decodeURIComponent((d&&d.ut)||'');}catch(e){u=(d&&d.ut)||'';}return u;});}\n"
+    @"function h5Signin(){\n"
+    @"var uc=h5mod(7417),sg=h5mod(7547),http=h5mod(5228);\n"
+    @"if(!uc||!sg||!http){P('H5SIGNIN no modules');return Promise.resolve(null);}\n"
+    @"return h5ut(uc).then(function(ut){var kps=getKps(),rid=uuid();var pp={appId:APP,kps:kps,ut:ut,requestId:rid};\n"
+    @"return Promise.resolve(sg.A('kps,ut,appId,requestId',pp)).then(function(sign){\n"
+    @"P('H5SIGNIN signLen='+String(sign||'').length+' utLen='+ut.length);\n"
+    @"if(!sign){return null;}\n"
+    @"var body={kps:kps,appId:APP,requestId:rid,sign:sign};\n"
+    @"return Promise.resolve(http.A.post(HOST+'/task/triggerSignIn',JSON.stringify(body),{headers:{'Content-Type':'application/json'}})).then(function(j){return {ok:true,j:j};},function(e){return {ok:false,code:(e&&e.code)||'ERR',j:e};});\n"
+    @"});}).catch(function(e){P('H5SIGNIN_ERR '+String((e&&e.message)||e).slice(0,80));return null;});\n"
+    @"}\n"
+    @"function h5Trig(t,type){\n"
+    @"var uc=h5mod(7417),sg=h5mod(7547),http=h5mod(5228);\n"
+    @"if(!uc||!sg||!http){return Promise.resolve(null);}\n"
+    @"return h5ut(uc).then(function(ut){var kps=getKps(),rid=uuid();\n"
+    @"var fields='kps,ut,appId,taskId,type,requestId';var vv={kps:kps,ut:ut,appId:APP,taskId:t.id,type:type,requestId:rid};\n"
+    @"return Promise.resolve(sg.A(fields,vv)).then(function(sign){\n"
+    @"if(!sign){return null;}\n"
+    @"var body={kps:kps,appId:APP,taskId:t.id,type:type,requestId:rid,salt:SALT,sign:sign};\n"
+    @"return Promise.resolve(http.A.post(HOST+'/task/triggerTask',JSON.stringify(body),{headers:{'Content-Type':'application/json'}})).then(function(j){return {ok:true,code:'',j:j};},function(e){return {ok:false,code:(e&&e.code)||'ERR',j:e};});\n"
+    @"});}).catch(function(e){P('H5TRIG_ERR '+String((e&&e.message)||e).slice(0,80));return null;});\n"
+    @"}\n"
     @"function clickByText(words,skipWords){try{\n"
     @"var els=document.querySelectorAll('button,a,div,span,p');var i,w,sk;\n"
     @"for(i=0;i<els.length&&i<3000;i++){var el=els[i];\n"
@@ -371,9 +398,10 @@ static NSString *QKInjectJS(void) {
     @"P('SIGNIN query '+short(r));\n"
     @"getUtFor(A.signVar).then(function(ut){var rid=uuid();var txt=getKps()+ut+APP+rid;\n"
     @"signText(txt).then(function(sg){if(!sg){P('SIGNIN no sign (skip)');nextPhase('tasklist');return;}\n"
-    @"req('POST','/task/triggerSignIn',{kps:getKps(),appId:APP,requestId:rid,sign:sg,salt:SALT},null).then(function(r2){P('SIGNIN trigger '+short(r2));\n"
-    @"if(!(r2.json&&r2.json.success)&&!A.triedClickSign){A.triedClickSign=1;A.busy=1;A.busyAt=Date.now();var got=clickByText(['立即签到','去签到','签到领','签到'],['已签到','明天','连续','规则','记录','补签','日历']);P('SIGNIN click dom='+(got||'none'));setTimeout(function(){A.busy=0;nextPhase('tasklist');},2500);}\n"
-    @"else{nextPhase('tasklist');}});});});});}\n"
+    @"req('POST','/task/triggerSignIn',{kps:getKps(),appId:APP,requestId:rid,sign:sg},null).then(function(r2){P('SIGNIN trigger '+short(r2));\n"
+    @"if(r2.json&&r2.json.success){nextPhase('tasklist');return;}\n"
+    @"A.busy=1;A.busyAt=Date.now();P('SIGNIN -> try H5 native module');\n"
+    @"h5Signin().then(function(res){if(res){P('SIGNIN H5 '+(res.ok?'ok':'fail '+res.code+' '+JSON.stringify(res.j||{}).slice(0,140)));}A.busy=0;nextPhase('tasklist');});});});});});}\n"
     @"function doTasklist(){A.busy=1;A.busyAt=Date.now();\n"
     @"req('GET','/task/queryTaskList',null,null).then(function(r){A.busy=0;var j=r.json;var vs=(j&&j.data&&j.data.values)||[];\n"
     @"if(!vs.length){P('TASKS empty '+short(r));nextPhase('done');return;}\n"
@@ -388,11 +416,17 @@ static NSString *QKInjectJS(void) {
     @"for(var q=0;q<todo.length&&q<40;q++){P('T0['+q+'] id='+todo[q].id+' ev='+todo[q].event+' '+String(todo[q].name||'').slice(0,18)+' p='+todo[q].progress+'/'+todo[q].target);}\n"
     @"for(var q2=0;q2<claim.length;q2++){setClaimable(claim[q2]);}\n"
     @"A.todo=todo;A.tCur=0;A.cCur=0;nextPhase('complete');});}\n"
-    @"function trig(t,type){\n"
+    @"function ownTrig(t,type){\n"
     @"return getUtFor(A.signVar).then(function(ut){var rid=uuid();var txt=getKps()+ut+APP+t.id+type+rid;\n"
     @"return signText(txt).then(function(sg){if(!sg){return {ok:false,code:'NO_SIGN',j:null};}\n"
     @"return req('POST','/task/triggerTask',{kps:getKps(),appId:APP,taskId:t.id,type:type,requestId:rid,salt:SALT,sign:sg},null).then(function(r){return {ok:!!(r.json&&r.json.success),code:(r.json&&r.json.code)||'',j:r.json,raw:r};});});});\n"
     @"}\n"
+    @"function trig(t,type){\n"
+    @"return h5Trig(t,type).then(function(res){\n"
+    @"if(res){if(!A.h5Used){A.h5Used=1;P('TRIG via H5 module (first)');}return {ok:!!res.ok,code:res.code||'',j:res.j,raw:{status:200,json:res.j,raw:''}};}\n"
+    @"P('TRIG H5 unavailable -> own sign');\n"
+    @"return ownTrig(t,type);\n"
+    @"});}\n"
     @"function doComplete(){if(A.tCur>=A.todo.length){P('COMPLETE finished ok='+A.compOk+' fail='+A.compFail);nextPhase('award');return;}\n"
     @"if(Date.now()-A.last<2200+Math.random()*1800){return;}\n"
     @"var t=A.todo[A.tCur];A.last=Date.now();A.busy=1;A.busyAt=Date.now();\n"
@@ -432,7 +466,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafReset=function(){P('RESET');A.phase='boot';A.tick=0;A.busy=0;A.tCur=0;A.cCur=0;A.todo=[];A.claim=[];A.allTasks=[];A.uiTasks=[];A.uiMsg='';A.waterOk=0;A.compOk=0;A.compFail=0;A.claimOk=0;A.claimFail=0;A.waterFail=0;lsDel('qkaf_done_day');lsDel('qkaf_visited');};\n"
     @"window.__qkafUI=function(){try{\n"
     @"if(!isFarm()){return '';}\n"
-    @"var s='夸克农场 v2.6 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
+    @"var s='夸克农场 v2.7 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
     @"s+='阶段: '+A.phase+'\\n';\n"
     @"s+='剩余施肥: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
     @"s+='浇水: '+A.waterOk+'  完成: '+A.compOk+'/'+A.compFail+'  领奖: '+A.claimOk+'/'+A.claimFail+'\\n';\n"
@@ -459,7 +493,7 @@ static NSString *QKInjectJS(void) {
     @"case 'visit':doVisit();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('QKAutoFarm v2.6 JS installed');\n"
+    @"P('QKAutoFarm v2.7 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -527,7 +561,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v2.6 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v2.7 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
