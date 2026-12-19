@@ -8,6 +8,17 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v4.7（2026-12-19）：【恢复自动跳任务页，且沿用 v4.6 的正确进入方式】
+ *   v4.6 删掉坏 URL 导航后，日志显示插件一直停在首页 homepage.ucweb.iphone：
+ *   `AUTO OPEN: waiting for 芭芭农场 homepage entry` 反复出现，但原生控件树一次都没命中
+ *   （NATIVE OPEN FARM ENTRY 零次），同时 JS 在首页 webview 有 cand=15 → 首页是 UCWKWebView 的 H5，
+ *   「芭芭农场」快捷入口在 DOM 里，不在 UIKit 控件树。
+ *   修复：① JS 新增 isHome()/homeEntry()，在首页 DOM 找最小面积的「芭芭农场/农场/集肥料/…」元素，
+ *   12 秒冷却点击；② doClick 已把坐标入队 __ucafTapQ，ucDrainTapQueue 放开首页 webview，
+ *   由 ucSyntheticTapAtWindowPoint 发真实 UIEvent（isTrusted=true）→ UC 自己按正常页面栈跳转，
+ *   URL 带当次会话鉴权参数，不会触发「同意并登录」；③ __ucafDump 对首页输出 H[i]= 候选文本便于定位；
+ *   ④ ucTapTextInView 放宽为包含匹配+20字上限作兜底，等待日志改为不再误报。
+ *   仍然绝不 loadRequest 任何写死种子 URL，也绝不隐藏弹窗。
  * v4.6（2026-12-19）：【根因修复，不再治标】
  *   用户指出「不找底层原因而是隐藏弹窗」思路不对：手动从链接/首页图标进任务页不会弹同意并登录。
  *   根因 = 插件用写死种子 URL kUCFarmSeed 做 loadRequest（日志 09:59:05 "AUTO OPEN ... fallback"），
@@ -334,6 +345,20 @@ static NSString *UCInjectJS(void) {
     "return h.indexOf('farm.uc.cn')>=0||h.indexOf('broccoli.uc.cn')>=0||h.indexOf('ucfarm')>=0"
     "||h.indexOf('NKFx5XAhx')>=0||h.indexOf('walfare')>=0"
     "||/[?&/]task|welfare|yuanbao|pig|hongbao|宝箱|福利/.test(h);}"
+    // v4.7：UC 首页是 UCWKWebView 的 H5（homepage.ucweb.iphone），「芭芭农场」快捷入口在 DOM 里，
+    // 原生控件树扫不到（v4.6 日志一直 AUTO OPEN: waiting，cand=15 却没有任何 NATIVE OPEN FARM ENTRY）。
+    // 由 JS 找到首页入口并点击，UC 自己按正常页面栈跳转（带当次鉴权参数）→ 不弹「同意并登录」。
+    "function isHome(){var h=location.href||'';return h.indexOf('homepage.ucweb.iphone')>=0||/ucweb\\.iphone/.test(h);}"
+    "function homeEntry(){var els=document.querySelectorAll('a,div,span,li,button,p,img');var best=null,ba=1e9;"
+    "for(var i=0;i<els.length;i++){var e=els[i];"
+    "var t=(e.innerText||e.textContent||e.getAttribute('alt')||e.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim();"
+    "if(!t||t.length>16)continue;"
+    "if(!/芭芭农场|农场|集肥料|领肥料|赚肥料|UC农场|领元宝|集元宝|芭芭/.test(t))continue;"
+    "var r=e.getBoundingClientRect();if(r.width<24||r.height<24)continue;"
+    "var st=window.getComputedStyle?window.getComputedStyle(e):null;"
+    "if(st&&(st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity||'1')<0.05))continue;"
+    "var a=r.width*r.height;if(a<ba){ba=a;best={e:e,t:t};}}"
+    "return best;}"
     // 广告入口：看广告得肥料 + UC看广告集元宝（去完成/开宝箱/限时浏览）
     "var AD=['看广告','看视频','巨额肥料','去观看','看广告得','广告得肥料','领肥料看视频',"
     "'去完成','去领取','开宝箱','开启宝箱','看广告集元宝','限时浏览','去浏览'];"
@@ -414,6 +439,12 @@ static NSString *UCInjectJS(void) {
     // scene 门控直接删除（农场页由 isFarm() 判断，广告页跳过靠原生扫描，不依赖 scene 标志）。
     "window.__ucafTick=function(){try{window.__ucafTickN=(window.__ucafTickN||0)+1;"
     "if(window.__ucafEnabled===0)return;"
+    // v4.7：首页自动进任务页——点 H5 里的「芭芭农场」快捷入口，让 UC 走自己的页面栈/URL 签名。
+    // 不再用写死种子 URL loadRequest（那是 v4.6 修掉的弹窗根因），也不依赖原生控件树找文字。
+    // 12 秒冷却，避免连点；找不到时每 10 tick 打一次诊断（配合 DOM>> HOME 候选文本定位）。
+    "if(isHome()&&Date.now()-(window.__ucafHomeLast||0)>12000){var he=homeEntry();"
+    "if(he){window.__ucafHomeLast=Date.now();doClick(he.e,he.t,'home');P('HOME ENTRY CLICK '+he.t);return;}"
+    "else if(window.__ucafTickN%10===0)P('HOME entry not found cand='+cands().length);}"
     // v4.5 核心修复：watching 超时改为「原生 NSTimer 驱动的 tick 内判定」。
     // v4.4 把它挂在 JS setInterval 上，但 UC 冻结了任务页 WKWebView 的 JS timer（v3.9 同源问题）：
     // 日志里 PHASE=watching 卡了 52 秒，一次 watch-timeout reset 都没有 → 状态机永久停摆。
@@ -482,8 +513,9 @@ static NSString *UCInjectJS(void) {
     "setInterval(function(){if(window.__ucafPhase==='watching'){P('watch-timeout reset');window.__ucafPhase='idle';}},10000);"
     "setInterval(window.__ucafTick,2000);"
     // dump：把当前页所有按钮文本导出（供用户回传精确 selector；只在农场页）
-    "window.__ucafDump=function(){if(!isFarm())return '';var a=['URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cands().length];"
-    "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push('EL['+i+']='+cs[i].t);return a.join('\\n');};"
+    // v4.7：首页也 dump 候选文本（H[i]=），万一入口文案猜不中，下轮日志可精确定位。
+    "window.__ucafDump=function(){if(!isFarm()&&!isHome())return '';var a=['HOME='+(isHome()?1:0),'URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cands().length];"
+    "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push((isHome()?'H['+i+']':'EL['+i+']')+'='+cs[i].t);return a.join('\\n');};"
     // v3.7 PROBE：hook XHR/fetch，抓 triggerTask 请求的调用栈 + sign，用于定位页面自己的完成函数（B 路线）
     "try{var _open=XMLHttpRequest.prototype.open,_send=XMLHttpRequest.prototype.send;"
     "XMLHttpRequest.prototype.open=function(m,u){try{this.__u=String(u||'');}catch(e){}return _open.apply(this,arguments);};"
@@ -643,9 +675,14 @@ static void ucSyntheticTapAtWindowPoint(CGPoint wp, NSString *tag) {
 // v4.5：pump 每 2 秒把任务页 JS 入队的 CSS 坐标取回，换算成屏幕点后补一次真实点击。
 // CSS 坐标 → WKWebView bounds(点) → window 坐标；只在可见的任务页 webview 上做，避免误点广告页。
 static void ucDrainTapQueue(WKWebView *wv) {
-    if (!ucafEnabled || !ucSceneActive || !UCWebViewVisible(wv)) return;
+    if (!ucafEnabled || !UCWebViewVisible(wv)) return;
     NSString *u = wv.URL.absoluteString ?: @"";
-    if (!UCIsTaskURL(u)) return;
+    // v4.7：首页 H5 入口点击也要走真实 UIEvent（同 isTrusted=false 问题），故放开首页 webview。
+    // 任务页仍要求 ucSceneActive，广告页/无关 webview 一律不 drain，避免误点。
+    BOOL isTask = UCIsTaskURL(u);
+    BOOL isHome = [u rangeOfString:@"ucweb.iphone"].location != NSNotFound;
+    if (!isTask && !isHome) return;
+    if (isTask && !ucSceneActive) return;
     [wv evaluateJavaScript:@"(function(){var q=window.__ucafTapQ||[];window.__ucafTapQ=[];return JSON.stringify(q);})()"
           completionHandler:^(id r, NSError *e) {
         if (![r isKindOfClass:[NSString class]] || [r length] < 3) return;
@@ -1075,9 +1112,11 @@ static BOOL ucFireGestureOn(UIView *v) {
 static BOOL ucTapTextInView(UIView *v, NSString *target, NSString *tag) {
     if (!v || v.hidden || v.alpha < 0.01) return NO;
     NSString *t = ucNativeLabelText(v);
-    if (t.length <= 10) {
+    // v4.7：放宽为「包含匹配 + 20 字上限」——v4.6 日志原生控件树一次都没命中「芭芭农场」，
+    // 精确全等 + 10 字上限太严（首页快捷入口文字常带后缀/空格）。主通道已是 H5 DOM 点击，这里是兜底。
+    if (t.length <= 20) {
         NSString *trim = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if ([trim isEqualToString:target]) {
+        if ([trim rangeOfString:target].location != NSNotFound) {
             BOOL ok = NO;
             UIView *cur = v;
             for (int i = 0; i < 16 && cur; i++) {
@@ -1125,7 +1164,8 @@ static BOOL ucAutoOpenTaskPage(void) {
     // 服务端据 1.har 判 hasAuthorized=false → H5 弹「同意并登录/绑定淘宝」。
     // 用户实测：手动从链接/首页图标进任务页不会弹这个框 → 差异就在进入方式与 URL，不在页面。
     // 因此找不到首页图标时宁可等待重试（下次 pump 再点），绝不制造一次错误的导航。
-    if ((int)now % 10 < 2) UCLog(@"AUTO OPEN: waiting for 芭芭农场 homepage entry (no seed-URL fallback)");
+    // v4.7：原生控件树找不到标签属正常（首页是 H5），入口点击由 JS homeEntry() 负责，日志不再误报"等待"。
+    if ((int)now % 10 < 2) UCLog(@"AUTO OPEN: no native 芭芭农场 label (H5 entry handled by JS)");
     return NO;
 }
 // 由 pump（每2秒）调用。busy 锁防止异步回调交错污染状态。
@@ -1193,7 +1233,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.6 (root-cause: no seed-URL navigation, no dialog hiding) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.7 (H5 homepage entry tap -> auto task page, no seed-URL navigation) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
