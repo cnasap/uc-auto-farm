@@ -623,7 +623,10 @@ static void ucPumpWebViewsOnce(void) {
         }];
         // 开关 + 场景状态 + 原生跳过时间戳同步给页面 JS（每次 tick 都推，页面跳转新建 JS 上下文也能立刻纠正）
         long long skipMs = (long long)(ucLastNativeSkipAt * 1000.0);
-        NSString *gate = [NSString stringWithFormat:@"window.__ucafEnabled=%d;window.__ucafScene=%d;window.__ucafNativeSkip=%lld;",
+        // v3.9 关键修复：UC 会冻结农场页 WKWebView 的 JS setInterval（v3.8 日志 TICKN 恒 1，
+        // 但另一个 qhtmlext webview 的 tick 在跑 cand=16），所以页面自己的 timer 点不了任务。
+        // 这里由不受冻结的主线程 NSTimer 每 2s 主动调用 window.__ucafTick() 驱动状态机。
+        NSString *gate = [NSString stringWithFormat:@"window.__ucafEnabled=%d;window.__ucafScene=%d;window.__ucafNativeSkip=%lld;try{if(window.__ucafTick)window.__ucafTick();}catch(e){}",
                           ucafEnabled ? 1 : 0, ucSceneActive ? 1 : 0, skipMs];
         [wv evaluateJavaScript:gate completionHandler:nil];
         // v2.9：读完即清空，避免同一条 CLICK 每 2 秒重复打一遍（之前日志刷屏 203 次其实是重复输出）
@@ -992,7 +995,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.8 (fix tick scene-gate + synth-tap KVC + probe JS) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.9 (native-driven tick: bypass frozen JS setInterval) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
