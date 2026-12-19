@@ -121,14 +121,31 @@ static NSString *qkLastPanelText = @"";
 }
 - (void)refreshPanel {
     if (!qkPanelShown || !qkPanelText) return;
-    for (WKWebView *wv in [qkWebViews allObjects]) {
-        [wv evaluateJavaScript:@"(window.__qkafUI?window.__qkafUI():'')" completionHandler:^(id r, NSError *e) {
-            if ([r isKindOfClass:[NSString class]] && [(NSString *)r length] > 10 && ![r isEqualToString:qkLastPanelText]) {
-                qkLastPanelText = [r copy];
-                qkPanelText.text = r;
-            }
-        }];
+    static CFTimeInterval lastTs = 0; CFTimeInterval now = CACurrentMediaTime();
+    if (now - lastTs < 1.5) return; lastTs = now;
+    UIWindow *kw = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) { if (w.isKeyWindow && w.windowLevel < 50) { kw = w; break; } }
+    if (!kw) { for (UIWindow *w in [UIApplication sharedApplication].windows) { if (w.windowLevel < 50) { kw = w; break; } } }
+    WKWebView *best = nil;
+    if (kw) {
+        for (WKWebView *wv in [qkWebViews allObjects]) {
+            if (!wv.window || wv.hidden) continue;
+            if (wv.window != kw) continue;
+            CGPoint c = [wv convertPoint:CGPointMake(wv.bounds.size.width/2.0, wv.bounds.size.height/2.0) toView:kw];
+            UIView *hit = [kw hitTest:c withEvent:nil];
+            if (hit && [hit isDescendantOfView:wv]) { best = wv; break; }
+        }
     }
+    if (!best) { for (WKWebView *wv in [qkWebViews allObjects]) { if (wv.window && !wv.hidden && wv.window == kw) { best = wv; break; } } }
+    if (!best) return;
+    [best evaluateJavaScript:@"(window.__qkafUI?window.__qkafUI():'')" completionHandler:^(id r, NSError *e) {
+        if ([r isKindOfClass:[NSString class]] && [(NSString *)r length] > 10 && ![r isEqualToString:qkLastPanelText]) {
+            qkLastPanelText = [r copy];
+            CGPoint off = qkPanelText.contentOffset;
+            qkPanelText.text = r;
+            if (off.y + qkPanelText.bounds.size.height < qkPanelText.contentSize.height) { qkPanelText.contentOffset = off; }
+        }
+    }];
 }
 @end
 
@@ -538,7 +555,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafUI=function(){try{\n"
     @"if(isCoin()){\n"
     @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'[关]':'[开]');\n"
-    @"var cs='夸克金币 v4.8 '+en+'\\n';\n"
+    @"var cs='夸克金币 v4.9 '+en+'\\n';\n"
     @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
     @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
     @"if(C.boot){cs+='开始: '+new Date(C.start).toTimeString().slice(0,8)+'\\n';}\n"
@@ -555,13 +572,14 @@ static NSString *QKInjectJS(void) {
     @"return cs;\n"
     @"}\n"
     @"if(!isFarm()){return '';}\n"
-    @"var s='夸克农场 v4.8 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
-    @"s+='阶段: '+A.phase+'\\n';\n"
-    @"s+='剩余施肥: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
-    @"s+='浇水: '+A.waterOk+'  完成: '+A.compOk+'/'+A.compFail+'  领奖: '+A.claimOk+'/'+A.claimFail+'\\n';\n"
-    @"if(A.uiMsg){s+='提示: '+A.uiMsg+'\\n';}\n"
-    @"s+='—— 任务列表 ——\\n';\n"
-    @"for(var i=0;i<A.uiTasks.length&&i<30;i++){var t=A.uiTasks[i];var st=t.s===0?'未完成':(t.s===1?'待领奖':(t.s===2?'已领取':('S'+t.s)));s+=(i+1)+'.['+st+'] '+String(t.n).slice(0,14)+' '+t.p+'/'+t.t+'\\n';}\n"
+    @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
+    @"var s='夸克农场 v4.9 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
+    @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
+    @"s+='剩余施肥次数: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
+    @"s+='本轮施肥成功: '+A.waterOk+' 次  已领肥料: '+(A.farmGain||0)+'\\n';\n"
+    @"s+='任务完成 '+A.compOk+'/失败 '+A.compFail+'  领奖 '+A.claimOk+'/失败 '+A.claimFail+'\\n';\n"
+    @"s+='-- 农场任务列表 --\\n';\n"
+    @"for(var i=0;i<A.uiTasks.length&&i<30;i++){var t=A.uiTasks[i];var st=t.s===0?'未完成':(t.s===1?'待领奖':(t.s===2?'已领取':(t.s===7?'已结束':('S'+t.s))));s+=(i+1)+'. ['+st+'] '+String(t.n).slice(0,12)+' '+t.p+'/'+t.t+'\\n';}\n"
     @"if(!A.uiTasks.length){s+='(尚未获取任务列表)\\n';}\n"
     @"return s;\n"
     @"}catch(e){return 'UI ERR '+e;}};\n"
@@ -585,7 +603,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('QKAutoFarm v4.8 JS installed');\n"
+    @"P('QKAutoFarm v4.9 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -653,7 +671,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v4.8 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v4.9 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
