@@ -13,7 +13,8 @@
 // v1.2  补 isHttps:false + UT/SIGN 诊断日志
 // v2.1  v2.0基础上：浇水加速(0.8s节拍/800-1250ms间隔)、运行时常亮，日志更密
 // v2.2  加 BOOT/HB 心跳诊断日志（查是否 tick 在跑）；visit 跳过农场内部子任务；
-// v2.3  BOOT/HB 打印真实 location.href + title；isFarm 兜底放宽(解码URL/正则 baba farm)；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
+// v2.3  BOOT/HB 打印真实 location.href + title；isFarm 兜底放宽(解码URL/正则 baba farm)
+// v2.4  修 tick 前置 isFarm 拦截导致 doBoot 不执行；在夸克首页(m.quark.cn)自动跳转农场页；任务页浏览期间不跳转；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -228,6 +229,7 @@ static NSString *QKInjectJS(void) {
     @"var APP='quark_baba_farm_task';\n"
     @"var HOST='https://farm-server.quark.cn';\n"
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
+    @"var FARM_URL='https://b.quark.cn/apps/quark_baba_farm/routes/index?uc_param_str=dnfrpfbivessbtbmnilauputogpintnwmtsvcppcprsnnnchmicckp';\n"
     @"var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"window.__qkafA=A;\n"
     @"try{A.signVar=parseInt(localStorage.getItem('qkaf_utvar')||'0',10)||0;}catch(e){A.signVar=0;}\n"
@@ -292,7 +294,16 @@ static NSString *QKInjectJS(void) {
     @"function checkBack(){try{var ba=parseInt(lsGet('qkaf_back_at','0'),10);if(ba>0){if(Date.now()>=ba){var bu=lsGet('qkaf_back_url','');lsDel('qkaf_back_at');lsDel('qkaf_back_url');P('VISIT back -> farm');if(bu){location.href=bu;}else{history.back();}}return true;}}catch(e){}return false;}\n"
     @"function doBoot(){\n"
     @"if(!A.bootLogged){A.bootLogged=1;P('BOOT url='+String(location.href||'').slice(0,150)+' title='+String((typeof document!=='undefined'&&document.title)||'').slice(0,24)+' farm='+isFarm()+' doneDay='+lsGet('qkaf_done_day',''));}\n"
-    @"if(!isFarm()){return;}\n"
+    @"if(!isFarm()){\n"
+    @"if(parseInt(lsGet('qkaf_back_at','0'),10)>0){A.uiMsg='任务页浏览中…';return;}\n"
+    @"var hh='';try{hh=String(location.href||'');}catch(e){}\n"
+    @"if(hh.indexOf('quark.cn')>=0&&lsGet('qkaf_done_day','')!==todayStr()){\n"
+    @"var ra=parseInt(lsGet('qkaf_redir_at','0'),10)||0;\n"
+    @"if(Date.now()-ra>45000){lsSet('qkaf_redir_at',String(Date.now()));P('REDIRECT -> farm from '+hh.slice(0,70));A.uiMsg='自动进入农场…';location.href=FARM_URL;return;}\n"
+    @"}\n"
+    @"A.uiMsg='不在农场页(等待自动进入)';\n"
+    @"return;\n"
+    @"}\n"
     @"if(lsGet('qkaf_done_day','')===todayStr()){A.phase='done';A.uiMsg='今日已完成(点重跑可重来)';return;}\n"
     @"var k=getKps();\n"
     @"if(k){if(!A.kpsLogged){A.kpsLogged=1;P('KPS ok len='+k.length+' src='+(A.kpsSrc||'?')+' url='+String(location.href).slice(0,160));}nextPhase('home');return;}\n"
@@ -375,7 +386,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafReset=function(){P('RESET');A.phase='boot';A.tick=0;A.busy=0;A.tCur=0;A.cCur=0;A.todo=[];A.claim=[];A.allTasks=[];A.uiTasks=[];A.uiMsg='';A.waterOk=0;A.compOk=0;A.compFail=0;A.claimOk=0;A.claimFail=0;A.waterFail=0;lsDel('qkaf_done_day');lsDel('qkaf_visited');};\n"
     @"window.__qkafUI=function(){try{\n"
     @"if(!isFarm()){return '';}\n"
-    @"var s='夸克农场 v2.3 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
+    @"var s='夸克农场 v2.4 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
     @"s+='阶段: '+A.phase+'\\n';\n"
     @"s+='剩余施肥: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
     @"s+='浇水: '+A.waterOk+'  完成: '+A.compOk+'/'+A.compFail+'  领奖: '+A.claimOk+'/'+A.claimFail+'\\n';\n"
@@ -389,7 +400,6 @@ static NSString *QKInjectJS(void) {
     @"if(A.tick%12===0&&!A.busy){P('HB phase='+A.phase+' tick='+A.tick+' en='+(window.__qkafEnabled===0?'0':'1')+' left='+A.left+' url='+String(location.href||'').slice(0,70));}\n"
     @"if(checkBack()){return;}\n"
     @"if(window.__qkafEnabled===0){return;}\n"
-    @"if(!isFarm()){return;}\n"
     @"if(A.busy){if(Date.now()-A.busyAt>30000){A.busy=0;P('busy watchdog reset');}else{return;}}\n"
     @"switch(A.phase){\n"
     @"case 'boot':doBoot();break;\n"
@@ -403,7 +413,7 @@ static NSString *QKInjectJS(void) {
     @"case 'visit':doVisit();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('QKAutoFarm v2.3 JS installed');\n"
+    @"P('QKAutoFarm v2.4 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -469,7 +479,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v2.3 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v2.4 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
