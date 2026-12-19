@@ -767,7 +767,7 @@ static UIEvent *ucMakeTouchEvent(UITouch *touch, UIWindow *win) {
         ucSetIvarDeep(ev, @"_window", win);
         if ([[ev allTouches] count] > 0) {
             static BOOL logged = NO;
-            if (!logged) { logged = YES; UCLog(@"NATIVE EVENT via system _touchesEvent touches=%lu", (unsigned long)[[ev allTouches] count]); }
+            if (!logged) { logged = YES; UCLog([NSString stringWithFormat:@"NATIVE EVENT via system _touchesEvent touches=%lu", (unsigned long)[[ev allTouches] count]]); }
             return ev;
         }
         UCLog(@"NATIVE EVENT system _touchesEvent has 0 touches, fallback to new");
