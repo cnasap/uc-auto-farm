@@ -340,6 +340,16 @@ static NSString *UCInjectJS(void) {
     // dump：把当前页所有按钮文本导出（供用户回传精确 selector；只在农场页）
     "window.__ucafDump=function(){if(!isFarm())return '';var a=['URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor];"
     "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push('EL['+i+']='+cs[i].t);return a.join('\\n');};"
+    // v3.7 PROBE：hook XHR/fetch，抓 triggerTask 请求的调用栈 + sign，用于定位页面自己的完成函数（B 路线）
+    "try{var _open=XMLHttpRequest.prototype.open,_send=XMLHttpRequest.prototype.send;"
+    "XMLHttpRequest.prototype.open=function(m,u){try{this.__u=String(u||'');}catch(e){}return _open.apply(this,arguments);};"
+    "XMLHttpRequest.prototype.send=function(b){try{if(this.__u&&this.__u.indexOf('triggerTask')>=0){"
+    "P('HOOK xhr triggerTask body='+String(b||'').slice(0,500));"
+    "P('HOOK xhr stack='+String(new Error().stack||'').slice(0,1200));}}catch(e){}return _send.apply(this,arguments);};"
+    "if(window.fetch){var _f=window.fetch;window.fetch=function(u,o){try{var us=String((u&&u.url)||u||'');"
+    "if(us.indexOf('triggerTask')>=0){P('HOOK fetch body='+String((o&&o.body)||'').slice(0,500));"
+    "P('HOOK fetch stack='+String(new Error().stack||'').slice(0,1200));}}catch(e){}return _f.apply(this,arguments);};}"
+    "P('PROBE hook installed');}catch(e){P('probeErr '+e);}"
     "P('INSTALLED v2 '+location.href);"
     "})();";
 }
@@ -975,7 +985,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v3.6 (synthetic-touch + X600 + auto-cycle) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v3.7 PROBE (hook XHR/fetch triggerTask stack) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
