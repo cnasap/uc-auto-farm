@@ -291,12 +291,20 @@ static NSString *UCInjectJS(void) {
     "function excluded(t){return match(t,EX);}"
     // v3.6：UC 农场 H5 的授权弹窗/任务按钮只认真实 touch，e.click() 无效（日志点 12 次 TASKS 仍 0）。
     // 先派发合成 touchstart/touchend 再兜底 click，覆盖 React/Vue 绑 touch 的按钮。
+    // v4.1：iOS WKWebView 不支持 `new Touch({...})` 构造函数（抛 Illegal constructor），
+    // 之前 touch 派发整段被 catch 吞掉，只剩 e.click()，UC 协议弹窗不认 → 点不掉。
+    // 改用 iOS Safari 支持的 document.createTouch() + 手写 TouchEvent（用 createEvent 初始化）。
+    "function fireTouch(e,x,y,type,withTouches){try{var doc=e.ownerDocument||document;"
+    "var tt=doc.createTouch?doc.createTouch(window,e,1,x,y,x,y):null;"
+    "if(!tt)return 0;"
+    "var ev=doc.createEvent('TouchEvent');"
+    "if(ev.initTouchEvent)ev.initTouchEvent(type,true,true,window,0,0,x,y,tt,tt,tt,1,0,0,0);"
+    "else return 0;"
+    "e.dispatchEvent(ev);return 1;}catch(_e){P('touchErr '+_e);return 0;}}"
     "function doClick(e,t,phase){try{var nw=Date.now();if(window.__ucafClicked[t]&&nw-window.__ucafClicked[t]<8000)return;window.__ucafClicked[t]=nw;"
     "var r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
-    "try{var tt=new Touch({identifier:1,target:e,clientX:x,clientY:y,pageX:x,pageY:y});"
-    "e.dispatchEvent(new TouchEvent('touchstart',{touches:[tt],targetTouches:[tt],changedTouches:[tt],bubbles:true,cancelable:true}));"
-    "e.dispatchEvent(new TouchEvent('touchend',{touches:[],targetTouches:[],changedTouches:[tt],bubbles:true,cancelable:true}));}catch(_e){}"
-    "e.click();P('CLICK['+phase+'] '+t);}catch(ex){P('clickErr '+ex);}}"
+    "var t1=fireTouch(e,x,y,'touchstart',1);var t2=fireTouch(e,x,y,'touchend',0);"
+    "e.click();P('CLICK['+phase+'] '+t+' touch='+t1+'/'+t2);}catch(ex){P('clickErr '+ex);}}"
     // 状态机：依次 点广告入口 → （AVPlayer秒过）→ 点跳过/返回 → 点领取 → 下一轮
     // v2.1：跳过/关闭按钮不受 isFarm 门控（穿山甲广告页在 csj/其他域，H5 跳过按钮也必须能点）
     // v3.8 关键修复：旧版 `if(!window.__ucafScene)return` 把 tick 全挡住了——UC 每次进广告都重建
@@ -978,14 +986,11 @@ static void ucRotationTick(void) {
             ucFarmEmpty = NO; ucYuanbaoEmpty = NO; ucNavFails = 0; ucLastProgress = now;
             return;
         }
-        // 连续 2 页无进展 → 自动导航走不通，暂停轮转（停当前页继续做，不横跳）
-        if (!ucHadProgress) ucNavFails++; else ucNavFails = 0;
-        if (ucNavFails >= 2) {
-            ucRotPaused = YES;
-            UCLog(@"ROT PAUSE: 2 consecutive pages no progress; stay on current page");
-            return;
-        }
-        ucNavToTask(where == 0 ? @"YUANBAO" : @"FARM");
+        // v4.1：默认不自动跳元宝页——元宝页用简化 URL 外部唤起会反复弹「用户协议」框，
+        // 且是另一套 sign_wg/kps_wg 鉴权。先专注把农场页任务跑通（用户可手动切元宝页，插件照样处理广告）。
+        ucRotPaused = YES;
+        UCLog(@"ROT PAUSE: stay on current page (no auto nav to yuanbao in v4.1)");
+        return;
     }];
 }
 
@@ -1002,7 +1007,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v4.0 (native tick + precise login button: skip title) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v4.1 (iOS createTouch + no auto-yuanbao) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
