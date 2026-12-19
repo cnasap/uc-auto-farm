@@ -75,8 +75,8 @@ static NSString *QKInjectJS(void) {
     @"return _uiPending;\n"
     @"}\n"
     @"var _ut='';\n"
-    @"function getUt(){if(_ut){return Promise.resolve(_ut);}return inv('biz.ucparams',{params:'ut'}).then(function(r){var o=norm(r);var u=(o&&o.ut)||'';try{u=decodeURIComponent(u);}catch(e){}_ut=u;return u;}).catch(function(e){P('UT_ERR '+String(e).slice(0,80));return '';});}\n"
-    @"function sign(text){return inv('spam.sign',{text:text,salt:SALT}).then(function(r){var o=norm(r);var s=(o&&o.output_text)||'';if(s){A.signOk++;}else{A.signFail++;}return s;}).catch(function(e){P('SIGN_ERR '+String(e).slice(0,80));return '';});}\n"
+    @"function getUt(){if(_ut){return Promise.resolve(_ut);}return inv('biz.ucparams',{params:'ut',isHttps:false}).then(function(r){var o=norm(r);var u=(o&&o.ut)||'';try{u=decodeURIComponent(u);}catch(e){}_ut=u;if(!A.utLogged){A.utLogged=1;P('UT len='+u.length+' head='+String(u).slice(0,8)+' keys='+(o&&typeof o==='object'?Object.keys(o).join(','):typeof o)+' rawHead='+String(r&&r.ut?r.ut:r).slice(0,40));}return u;}).catch(function(e){P('UT_ERR '+String(e).slice(0,80));return '';});}\n"
+    @"function sign(text){return inv('spam.sign',{text:text,salt:SALT}).then(function(r){var o=norm(r);var s=(o&&o.output_text)||'';if(!A.sigLogged){A.sigLogged=1;P('SIGN1 textLen='+text.length+' outLen='+s.length+' outHead='+String(s).slice(0,10)+' keys='+(o&&typeof o==='object'?Object.keys(o).join(','):typeof o)+' rawHead='+String(typeof r==='string'?r:JSON.stringify(r)).slice(0,120));}if(s){A.signOk++;}else{A.signFail++;}return s;}).catch(function(e){P('SIGN_ERR '+String(e).slice(0,80));return '';});}\n"
     @"function qs(extra){var arr=['__t='+Date.now(),'appId='+APP,'kps='+encodeURIComponent(getKps()),'requestId='+uuid()];\n"
     @"try{var q=new URLSearchParams(srch());var ks=['uc_param_str','ds','dn','fr','pf','bi','ve','ss','bt','bm','ni','la','up','ut','og','pi','nt','nw','pr','mt','pc','sv','ch'];\n"
     @"for(var i=0;i<ks.length;i++){var v=q.get(ks[i]);if(v){arr.push(ks[i]+'='+encodeURIComponent(v));}}}catch(e){}\n"
@@ -229,7 +229,7 @@ static void QKPump(void) {
 
 __attribute__((constructor)) static void QKAutoFarmInit(void) {
     qkWebViews = [NSHashTable weakObjectsHashTable];
-    QKLog(@"=== QKAutoFarm v1.1 loaded ===");
+    QKLog(@"=== QKAutoFarm v1.2 loaded ===");
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
