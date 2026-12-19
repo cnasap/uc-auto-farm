@@ -19,6 +19,16 @@
 /*
  * UCAutoFarm v2 - 自动集肥料（巨魔/TrollFools 直注，无 Substrate 依赖）
  * ============================================================================
+ * v5.7（2026-12-19）：【全量广告/视频任务轮换】v5.6 日志实证：/task/queryTaskList 返回 78 个任务
+ *   （states=0:75,7:1,8:2），但 cands() 的 class 选择器在「看广告领奖」面板里只剩 5 项，
+ *   状态机 10 秒超时后反复点同样 2 个（+700 看视频 (5/10) / 500 看广告领奖），
+ *   NET 里一次 /task/triggerTask 都没有 → 75 个任务全没做。
+ *   本版：① 收紧 isFarm（助力分享页不再跑农场状态机，消除多 webview 互相干扰）；
+ *   ② cands() 改全 DOM 可见元素扫描（144 → 面板内每个真实按钮都能进候选）；
+ *   ③ 点页面自己的「不同意」正常关闭授权引导层（不是隐藏 DOM）；
+ *   ④ 按 key 全任务轮换 + 分级冷却，逐一点完所有广告/视频任务，杜绝死循环重复点；
+ *   ⑤ H5 <video> playbackRate=16 自动播放（只加速不 seek，避免 SDK 不认）；
+ *   ⑥ _hclick 补齐 React 合成事件字段，直接调业务 onClick。
  * v5.6（2026-12-19）：【关闭无效主动领奖】v5.5 日志实证主动 claim（TASK claim try）发的
  *   `type=award` 请求 kps 空、无 sign → `INVALID_PARAM 请求sign参数不能为空`，发不了奖还白发请求惹风控。
  *   关闭该 3 次主动 claim，只保留诊断日志；真正到账靠「看视频→广告结束→页面自己发 complete」。
@@ -454,8 +464,8 @@ static NSString *UCInjectJS(void) {
     // v2.1：芭芭农场 + 看广告集元宝 两类任务页都认
     // 农场：farm.uc.cn / broccoli.uc.cn；元宝任务中心：URL 含 task/welfare/yuanbao/猪猪 等关键词
     "function isFarm(){var h=location.href||'';"
-    "return h.indexOf('farm.uc.cn')>=0||h.indexOf('broccoli.uc.cn')>=0||h.indexOf('ucfarm')>=0"
-    "||h.indexOf('NKFx5XAhx')>=0||h.indexOf('walfare')>=0"
+    "return h.indexOf('farm.uc.cn')>=0||h.indexOf('ucfarm')>=0||h.indexOf('NKFx5XAhx')>=0||h.indexOf('walfare')>=0"
+    "||(h.indexOf('broccoli.uc.cn')>=0&&/ucfarm|routes\\/farm|farmbbzhong|\\/task/.test(h))"
     "||/[?&/]task|welfare|yuanbao|pig|hongbao|宝箱|福利/.test(h);}"
     // v4.7：UC 首页是 UCWKWebView 的 H5（homepage.ucweb.iphone），「芭芭农场」快捷入口在 DOM 里，
     // 原生控件树扫不到（v4.6 日志一直 AUTO OPEN: waiting，cand=15 却没有任何 NATIVE OPEN FARM ENTRY）。
@@ -476,22 +486,41 @@ static NSString *UCInjectJS(void) {
     "return best;}"
     // 广告入口：看广告得肥料 + UC看广告集元宝（去完成/开宝箱/限时浏览）
     "var AD=['看广告','看视频','巨额肥料','去观看','看广告得','广告得肥料','领肥料看视频',"
-    "'去完成','去领取','开宝箱','开启宝箱','看广告集元宝','限时浏览','去浏览'];"
+    "'去完成','去领取','开宝箱','开启宝箱','看广告集元宝','限时浏览','去浏览','看广告领奖',"
+    "'点击任意广告','领肥料','领元宝','得肥料','得元宝','看视频得','浏览得','去逛','逛一逛',"
+    "'头条极速版','小组件访问','立即查看','去查看','看视频领','看广告领'];"
     // 跳过/关闭：广告页跳过按钮（截图文案 + 元宝广告的右上角×）
     // 图1「跳过」→ 图2「残忍离开」→ 图3 任务完成发 800 肥料
     "var SKIP=['跳过','残忍离开','关闭广告','skip','Skip','×','✕','✖','返回农场','我知道了'];"
+    // v5.7：授权引导层用页面自己的「不同意」正常关闭（不是隐藏 DOM）。日志里它一直挡在面板上。
+    "var GUIDE=['不同意','暂不登录','取消授权','以后再说','暂不','不用了'];"
     // 领取：广告播完后的领奖按钮（含元宝）
     "var CLAIM=['领取','收取','收肥料','收获','开心收下','立即领取','领奖励','领取肥料','领元宝','收取元宝'];"
-    "var EX=['已领取','已看完','明日','已完成','已获得','已收取','已达上限','已领','补贴','去参与','下载','安装','去UC','片库','短剧','小说','立即观看','去观看'];"
-    "function cands(){var out=[];var els=document.querySelectorAll('button,a,div[role=button],span[role=button],[class*=btn],[class*=button],[class*=task],[class*=receive],[class*=claim],[class*=skip],[class*=close],[class*=ad]');"
-    "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();"
-    "if(!t||t.length>40||t.length<1)continue;"
-    // 跳过被标记隐藏的弹窗（display:none 元素 innerText 仍可能非空）；v4.6 起不再产生新标记
+    "var EX=['已领取','已看完','明日','已完成','已获得','已收取','已达上限','已领','补贴','去参与','下载','安装','去UC','片库','短剧','小说'];"
+    // v5.7：全 DOM 扫描——UC 农场「看广告领奖」面板用的是自定义 div/span，没有 btn/task class，
+    // 旧 class 选择器只捞到 5 项（其中还有 2 项是大容器），75 个真实任务按钮全漏。
+    "function cands(){var out=[];var els=document.querySelectorAll('body *');if(els.length>1600)els=Array.prototype.slice.call(els,0,1600);"
+    "var W=window.innerWidth||375,H=window.innerHeight||700;"
+    "for(var i=0;i<els.length;i++){var e=els[i];"
+    "var tag=e.tagName||'';if(/^(SCRIPT|STYLE|IFRAME|NOSCRIPT|SVG|PATH|CANVAS|INPUT|TEXTAREA|BR|HR|META|LINK|IMG)$/.test(tag))continue;"
+    "var t=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();"
+    "if(!t||t.length>48||t.length<1)continue;"
+    // 叶子优先：子元素文本与自身完全相同 → 是容器，跳过（避免点整个任务列表大 div）
+    "if(e.children&&e.children.length){var dup=false;for(var c=0;c<e.children.length;c++){var ct=(e.children[c].innerText||e.children[c].textContent||'').replace(/\\s+/g,' ').trim();if(ct===t){dup=true;break;}}if(dup)continue;}"
     "var skipEl=false,p=e;for(var j=0;j<6&&p;j++){if(p.getAttribute&&p.getAttribute('data-ucaf-killed')){skipEl=true;break;}p=p.parentElement;}"
     "if(skipEl)continue;"
-    "var st=e.ownerDocument&&e.ownerDocument.defaultView?e.ownerDocument.defaultView.getComputedStyle(e):null;"
-    "if(st&&(st.display==='none'||st.visibility==='hidden'))continue;"
-    "out.push({e:e,t:t});}return out;}"
+    "var st=window.getComputedStyle?window.getComputedStyle(e):null;"
+    "if(st&&(st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity||'1')<0.05))continue;"
+    "var r=e.getBoundingClientRect();if(r.width<18||r.height<14)continue;"
+    "if(r.right<0||r.bottom<0||r.left>W+4||r.top>H+4)continue;"
+    "out.push({e:e,t:t,x:r.left+r.width/2,y:r.top+r.height/2});}return out;}"
+    // v5.7：任务 key = 去数字后的文案 + 网格坐标，保证面板里每个按钮都是独立任务
+    "function tkey(c){var t=c.t.replace(/\\d+\\/\\d+/g,'').replace(/\\+\\d+/g,'').replace(/\\d{3,}/g,'').replace(/\\s+/g,'').slice(0,24);"
+    "return t+'@'+Math.round(c.x/20)+','+Math.round(c.y/20);}"
+    // v5.7b：常驻但点不掉的按钮（授权层/×/领取）不能一直占着 tick，点 3 次后冷却 60 秒
+    "function _cool(k,ms){if(!window.__ucafAct)window.__ucafAct={};var r=window.__ucafAct[k]||{t:0,n:0};var now=Date.now();"
+    "if(now-r.t>120000)r.n=0;if(r.n>=3&&now-r.t<60000)return 0;if(now-r.t<ms)return 0;"
+    "window.__ucafAct[k]={t:now,n:r.n+1};return 1;}"
     // v3.0：从「去完成」按钮往上找任务行标题，作为去重的 task key。
     // DOM 里每个任务有 2 个重复「去完成」+ 1 个长父节点；用 rowKey 才能一个任务只算一次。
     "function rowKey(e){var n=e,best='';"
@@ -524,9 +553,9 @@ static NSString *UCInjectJS(void) {
     "e.dispatchEvent(ev);ok=1;}}catch(_e2){P('touchErrInit '+_e2);}}"
     "return ok;}catch(_e){P('touchErr '+_e);return 0;}}"
     "function doClick(e,t,phase){try{var nw=Date.now();if(window.__ucafClicked[t]&&nw-window.__ucafClicked[t]<8000)return;window.__ucafClicked[t]=nw;"
-    // v5.0：先尝试直接调用框架挂的 onClick 处理器（AntForestPort 式：直接触达业务函数，绕开 isTrusted=false）
-    "if(window.__ucafUseHclick!==0){try{if(typeof _hclick==='function'&&_hclick(e)){P('CLICK['+phase+'] '+t+' via=handler');return;}}catch(_he){}}"
     "var r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
+    // v5.0/v5.7：直接调框架挂的 onClick 业务函数（AntForestPort 式，绕开 isTrusted=false）
+    "if(window.__ucafUseHclick!==0){try{if(typeof _hclick==='function'&&_hclick(e,x,y)){P('CLICK['+phase+'] '+t+' via=handler');return;}}catch(_he){}}"
     // v4.5：合成事件 isTrusted=false，UC H5 任务按钮不认（v4.4 日志 CLICK[ad] touch=1/1 后广告没真正起）。
     // 把 CSS 坐标+viewport 尺寸入队，由主线程 NSTimer 的 pump 取回后用真实 UIEvent 补点。
     "if(!window.__ucafTapQ)window.__ucafTapQ=[];"
@@ -556,6 +585,13 @@ static NSString *UCInjectJS(void) {
     // scene 门控直接删除（农场页由 isFarm() 判断，广告页跳过靠原生扫描，不依赖 scene 标志）。
     "window.__ucafTick=function(){try{window.__ucafTickN=(window.__ucafTickN||0)+1;"
     "if(window.__ucafEnabled===0)return;"
+    // v5.7：助力分享页 / 广告落地页 / qhtmlext 等 webview 不再跑农场状态机（v5.6 日志里
+    // 3~4 个 JS 实例同时 TICK 互相干扰），只保留广告页的 H5 跳过按钮扫描。
+    "var _farm=isFarm(),_entry=isEntryPage();"
+    "if(!_farm&&!_entry){var cs0=cands();for(var s0=0;s0<cs0.length;s0++){"
+    "if(cs0[s0].t.length<=12&&match(cs0[s0].t,SKIP)&&Date.now()-(window.__ucafSkipLast||0)>2500){"
+    "window.__ucafSkipLast=Date.now();doClick(cs0[s0].e,cs0[s0].t,'skip');break;}}return;}"
+    "var cs=cands();"
     // v4.7：首页自动进任务页——点 H5 里的「芭芭农场」快捷入口，让 UC 走自己的页面栈/URL 签名。
     // 不再用写死种子 URL loadRequest（那是 v4.6 修掉的弹窗根因），也不依赖原生控件树找文字。
     // 12 秒冷却，避免连点；找不到时每 10 tick 打一次诊断（配合 DOM>> HOME 候选文本定位）。
@@ -566,10 +602,14 @@ static NSString *UCInjectJS(void) {
     // v4.4 把它挂在 JS setInterval 上，但 UC 冻结了任务页 WKWebView 的 JS timer（v3.9 同源问题）：
     // 日志里 PHASE=watching 卡了 52 秒，一次 watch-timeout reset 都没有 → 状态机永久停摆。
     "if(window.__ucafPhase==='watching'&&window.__ucafWatchStart&&Date.now()-window.__ucafWatchStart>14000){"
-    "P('WATCH TIMEOUT (native tick) -> idle');window.__ucafPhase='idle';window.__ucafWatchStart=0;"
+    "var _fk=window.__ucafCurKey||'';if(_fk&&window.__ucafTried&&window.__ucafTried[_fk])window.__ucafTried[_fk].n=Math.max(2,window.__ucafTried[_fk].n);"
+    "P('WATCH TIMEOUT (native tick) -> idle'+(_fk?' key='+_fk.slice(0,20):''));window.__ucafPhase='idle';window.__ucafWatchStart=0;"
     "window.__ucafNativeSkip=0;window.__ucafAdSig='';}"
-    "if(window.__ucafTickN%5===0){P('TICK n='+window.__ucafTickN+' phase='+window.__ucafPhase+' cand='+cands().length+' en='+window.__ucafEnabled+' sc='+window.__ucafScene);}"
+    "if(window.__ucafTickN%5===0){P('TICK n='+window.__ucafTickN+' phase='+window.__ucafPhase+' cand='+cs.length+' tried='+(window.__ucafTaskTriedCount||0)+' en='+window.__ucafEnabled+' sc='+window.__ucafScene);}"
     "if(document.body&&/没有更多|没有更多的视频|明日再来|已领完|已做完/.test(document.body.innerText||''))window.__ucafNoMore=1;"
+    // v5.7：H5 广告面板里的 <video> 自动高倍速播放（只加速不 seek，避免广告 SDK 不认完成）
+    "if(window.__ucafTickN%3===0){try{var vs=document.querySelectorAll('video');for(var vi=0;vi<vs.length&&vi<8;vi++){var v=vs[vi];try{v.muted=true;if(v.playbackRate<8)v.playbackRate=16;if(v.paused&&v.play)v.play().catch(function(){});"
+    "P('VIDEO rate='+v.playbackRate+' t='+(v.currentTime||0).toFixed(1)+'/'+(v.duration||0).toFixed(1));}catch(_v){}}}catch(_ve){}}"
     // v2.9 关键修复：广告原生跳过后回到任务页 = 本轮完成。
     // 旧状态机只认 CLAIM 按钮，但 UC 这个页面是「看视频计数自动 +1」，没有领取按钮，
     // 于是 phase 永远停在 watching，30 秒才超时，且轮转器把 watching 当进展→永不切页。
@@ -584,13 +624,12 @@ static NSString *UCInjectJS(void) {
     // v4.4：页面就绪门控——进任务页先等 DOM 加载稳定，加载完成前不执行任何点击（含登录）。
     // 用户诉求：先进去等待加载，加载完成后再执行任务，而不是一进页面就一直弹登录。
     // 就绪条件：已登录证据>=2 且候选连续稳定>=2 次；或兜底等待>15 tick(30s)强制就绪。
-    "if(isFarm()&&window.__ucafPhase!=='watching'){var _n=cands().length;"
+    "if(isFarm()&&window.__ucafPhase!=='watching'){var _n=cs.length;"
     "if(_n===window.__ucafLastCand){window.__ucafStable++;}else{window.__ucafStable=0;window.__ucafLastCand=_n;}"
     "window.__ucafWaitTicks++;var _ev=loggedInEvidence();"
     "if(!window.__ucafPageReady){"
     "if((_ev>=2&&window.__ucafStable>=2)||window.__ucafWaitTicks>15){window.__ucafPageReady=1;P('PAGE READY ev='+_ev+' stable='+window.__ucafStable+' wait='+window.__ucafWaitTicks);}"
     "else{if(window.__ucafTickN%5===0)P('WAIT load ev='+_ev+' cand='+_n+' stable='+window.__ucafStable+' wait='+window.__ucafWaitTicks);return;}}}"
-    "var cs=cands();"
     // v4.6 根因修复：删掉 v4.4/v4.5 的「隐藏绑定引导层」整套逻辑（用户明确指出思路不对）。
     // 弹窗不该出现——它是插件用写死种子 URL 绕过 UC 页面栈导致会话鉴权缺失的产物。
     // 这里只做一次性诊断：若仍出现「同意并登录」，说明进入方式/URL 还有问题，打日志供定位，
@@ -599,20 +638,30 @@ static NSString *UCInjectJS(void) {
     "if(/同意并登录|同意授权|授权并登录|一键绑定|绑定淘宝/.test(lt)&&lt.length<=10){"
     "window.__ucafAuthWarn=1;P('AUTH GUIDE PRESENT (bad entry URL/session, NOT hidden)');break;}}}"
     // v3.0：领取 > 跳过/返回 > 任务列表（按任务行去重后轮流点）
-    "var claim=null,skip=null,ads=[],seen={};"
+    "var claim=null,skip=null,guide=null,ads=[],seen={};"
     "for(var i=0;i<cs.length;i++){var t=cs[i].t;if(excluded(t))continue;"
-    "if(!claim&&t.length<=8&&match(t,CLAIM)){if(isFarm())claim=cs[i];}"
-    "else if(!skip&&match(t,SKIP))skip=cs[i];"
-    "else if(match(t,AD)&&isFarm()){var k=rowKey(cs[i].e);if(k&&!seen[k]){seen[k]=1;ads.push({e:cs[i].e,t:t,k:k});}}}"
-    "if(claim){window.__ucafPhase='claim';doClick(claim.e,claim.t,'claim');window.__ucafRound++;P('ROUND '+window.__ucafRound+' DONE');return;}"
-    "if(skip){window.__ucafPhase='skip';doClick(skip.e,skip.t,'skip');return;}"
+    "if(!guide&&t.length<=10&&match(t,GUIDE))guide=cs[i];"
+    "else if(!claim&&t.length<=8&&match(t,CLAIM)){if(isFarm())claim=cs[i];}"
+    "else if(!skip&&t.length<=12&&match(t,SKIP))skip=cs[i];"
+    "else if(isFarm()&&(match(t,AD)||/\\d+\\/\\d+/.test(t)||/\\+\\d{2,}/.test(t))){var k=tkey(cs[i]);if(k&&!seen[k]){seen[k]=1;ads.push({e:cs[i].e,t:t,k:k,x:cs[i].x,y:cs[i].y});}}}"
+    // v5.7：点页面自己的「不同意」关闭授权引导层（正常 UI 交互，不是隐藏 DOM）
+    "if(guide&&_cool('guide:'+guide.t,6000)){window.__ucafGuideLast=Date.now();P('GUIDE CLOSE '+guide.t);doClick(guide.e,guide.t,'guide');return;}"
+    "if(skip&&_cool('skip:'+skip.t,2500)){window.__ucafSkipLast=Date.now();doClick(skip.e,skip.t,'skip');return;}"
+    "if(claim&&_cool('claim:'+claim.t,8000)){window.__ucafPhase='claim';doClick(claim.e,claim.t,'claim');window.__ucafRound++;P('ROUND '+window.__ucafRound+' DONE');return;}"
     "window.__ucafTaskCount=ads.length;"
-    "if(ads.length&&window.__ucafPhase!=='watching'&&Date.now()-window.__ucafTaskLast>1500){"
-    "var pick=ads[window.__ucafTaskCursor%ads.length];"
-    "window.__ucafTaskCursor=(window.__ucafTaskCursor+1)%ads.length;window.__ucafTaskLast=Date.now();"
-    "window.__ucafPhase='watching';window.__ucafNativeSkip=0;window.__ucafWatchStart=Date.now();"
+    // v5.7：全任务轮换——优先未点过 / 最久未点的 key；失败过 2 次的任务冷却 120 秒，杜绝 10 秒死循环重复点
+    "if(ads.length&&window.__ucafPhase!=='watching'&&Date.now()-window.__ucafTaskLast>2500){"
+    "if(!window.__ucafTried)window.__ucafTried={};var now=Date.now(),best=null,bestT=1e13;"
+    "for(var a=0;a<ads.length;a++){var k2=ads[a].k;var rec=window.__ucafTried[k2]||{t:0,n:0};"
+    "var cool=rec.n>=2?120000:(rec.n>=1?45000:4000);"
+    "if(now-rec.t<cool)continue;if(rec.t<bestT){bestT=rec.t;best=ads[a];}}"
+    "if(!best){window.__ucafTaskLast=now-1500;if(window.__ucafTickN%5===0)P('TASK all cooling n='+ads.length);}"
+    "else{var rec2=window.__ucafTried[best.k]||{t:0,n:0};window.__ucafTried[best.k]={t:now,n:rec2.n+1};"
+    "window.__ucafTaskTriedCount=Object.keys(window.__ucafTried).length;window.__ucafTaskLast=now;window.__ucafCurKey=best.k;"
+    "window.__ucafPhase='watching';window.__ucafNativeSkip=0;window.__ucafWatchStart=now;"
     "window.__ucafAdSig=(body.match(/\\d+\\/\\d+/g)||[]).join(',');"
-    "doClick(pick.e,pick.k,'ad');return;}"
+    "P('TASK pick '+best.t.slice(0,30)+' key='+best.k+' tried='+window.__ucafTaskTriedCount+'/'+ads.length);"
+    "doClick(best.e,best.t,'ad');return;}}"
     // v5.0：API 直调施肥（不等 UI），页面就绪后由 tick 驱动，每次 1 发
     "if(isFarm()&&window.__ucafPageReady&&window.__ucafEnabled!==0){try{window.__ucafApiTick&&window.__ucafApiTick();"
     "if(!window.__ucafTaskTried&&window.__ucafTickN>window.__ucafWaitTicks+3){window.__ucafTaskTried=1;window.__ucafTaskProbe&&window.__ucafTaskProbe();}}catch(e){P('apiTickErr '+String(e).slice(0,80));}}"
@@ -637,8 +686,8 @@ static NSString *UCInjectJS(void) {
     "window.__ucafDump=function(){if(!isFarm()&&!isHome())return '';"
     // v4.8：首页 dump 每 10 tick 才出一次（v4.7 因 TICKN 每 tick 变化，去重失效、每 2 秒刷一屏）
     "if(isHome()&&(window.__ucafTickN||0)%10!==0)return '';"
-    "var a=['HOME='+(isHome()?1:0),'URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cands().length];"
-    "var cs=cands();for(var i=0;i<cs.length&&i<120;i++)a.push((isHome()?'H['+i+']':'EL['+i+']')+'='+cs[i].t);return a.join('\\n');};"
+    "var cs=cands();var a=['HOME='+(isHome()?1:0),'URL='+(location.href||''),'PHASE='+window.__ucafPhase,'ROUND='+window.__ucafRound,'NOMORE='+window.__ucafNoMore,'TASKS='+(window.__ucafTaskCount||0),'CUR='+window.__ucafTaskCursor,'EN='+window.__ucafEnabled,'SC='+window.__ucafScene,'TICKN='+(window.__ucafTickN||0),'CAND='+cs.length,'TRIED='+(window.__ucafTaskTriedCount||0),'CURKEY='+String(window.__ucafCurKey||'').slice(0,20)];"
+    "for(var i=0;i<cs.length&&i<200;i++)a.push((isHome()?'H['+i+']':'EL['+i+']')+'='+cs[i].t);return a.join('\\n');};"
     // ===== v5.0：AntForestPort 式「API 直调」模块 =====
     // 思路：不依赖合成点击，直接用页面同源 fetch 调 farm.uc.cn 接口（kps 取自页面 URL 的 kps_wg）。
     "window.__ucafApi={busy:0,done:0,stop:'',left:-1,happy:-1,cost:-1,homeDone:0,waterOk:0,waterFail:0,dayN:0,lastT:0,taskTried:0};"
@@ -693,10 +742,16 @@ static NSString *UCInjectJS(void) {
     "for(var q=0;q<pend.length&&q<3;q++){var t=pend[q];P('TASK claimable(idle) id='+t.id+' st='+t.state+' '+String(t.name||'').slice(0,20)+' [no auto-claim: needs page sign]');}"
     "});};"
     // v5.0：框架事件处理器直调（React/Rax props 上的 onClick），绕开 isTrusted=false 的限制
-    "function _hclick(e){try{var n=e;for(var d=0;d<4&&n;d++,n=n.parentElement){var ks=Object.keys(n);for(var i=0;i<ks.length;i++){var k=ks[i];"
-    "if(k.indexOf('__reactProps$')===0||k.indexOf('__reactEventHandlers$')===0){var p=n[k];if(p&&typeof p.onClick==='function'){P('HCLICK reactProps');p.onClick({stopPropagation:function(){},preventDefault:function(){},target:n,currentTarget:n,nativeEvent:{}});return 1;}}"
-    "else if(k.indexOf('__reactInternalInstance$')===0||k.indexOf('__reactFiber$')===0){var mp=n[k]&&n[k].memoizedProps;if(mp&&typeof mp.onClick==='function'){P('HCLICK reactFiber');mp.onClick({stopPropagation:function(){},preventDefault:function(){},target:n,currentTarget:n,nativeEvent:{}});return 1;}}"
-    "else if(k.indexOf('__rax')===0){var rp=n[k];if(rp&&typeof rp.onClick==='function'){P('HCLICK rax');rp.onClick({stopPropagation:function(){},preventDefault:function(){}});return 1;}}"
+    // v5.7：补齐 React 合成事件常用字段，业务 handler 里取 e.clientX / e.touches 不会 undefined 抛错
+    "function _hev(n,cx,cy){return {type:'click',stopPropagation:function(){},preventDefault:function(){},"
+    "target:n,currentTarget:n,nativeEvent:{},clientX:cx||0,clientY:cy||0,pageX:cx||0,pageY:cy||0,"
+    "screenX:cx||0,screenY:cy||0,touches:[],changedTouches:[],targetTouches:[],button:0,buttons:0,"
+    "detail:1,bubbles:true,cancelable:true,timeStamp:Date.now(),isTrusted:false};}"
+    "function _hclick(e,cx,cy){try{var n=e;for(var d=0;d<5&&n;d++,n=n.parentElement){var ks=Object.keys(n);for(var i=0;i<ks.length;i++){var k=ks[i];"
+    "if(k.indexOf('__reactProps$')===0||k.indexOf('__reactEventHandlers$')===0){var p=n[k];if(p&&typeof p.onClick==='function'){P('HCLICK reactProps '+String(e.innerText||'').slice(0,20));p.onClick(_hev(n,cx,cy));return 1;}}"
+    "else if(k.indexOf('__reactInternalInstance$')===0||k.indexOf('__reactFiber$')===0){var f=n[k];var mp=f&&f.memoizedProps;if(mp&&typeof mp.onClick==='function'){P('HCLICK reactFiber '+String(e.innerText||'').slice(0,20));mp.onClick(_hev(n,cx,cy));return 1;}"
+    "if(f){for(var up=0;up<3&&f.return;up++,f=f.return){var pp=f.return.memoizedProps;if(pp&&typeof pp.onClick==='function'){P('HCLICK parentFiber');pp.onClick(_hev(n,cx,cy));return 1;}}}}"
+    "else if(k.indexOf('__rax')===0){var rp=n[k];if(rp&&typeof rp.onClick==='function'){P('HCLICK rax');rp.onClick(_hev(n,cx,cy));return 1;}}"
     "}}return 0;}catch(ex){P('hclickErr '+String(ex).slice(0,120));return 0;}}"
     // v5.0：通用网络探针（记录所有 farm.uc.cn 接口调用与返回，供下一版精确直调）
     "try{var _open=XMLHttpRequest.prototype.open,_send=XMLHttpRequest.prototype.send;"
@@ -716,7 +771,7 @@ static NSString *UCInjectJS(void) {
     "try{var _wk=[];for(var _k in window){try{if(/uc|web|bridge|jsb|sign|windvane|prompt|ali|sg|security|message/i.test(_k)&&_k.indexOf('__ucaf')<0)_wk.push(_k);}catch(e){}}"
     "P('WINKEYS '+_wk.join(',').slice(0,500));}catch(e){}"
     "try{if(window.webkit&&window.webkit.messageHandlers){try{P('MSGHANDLERS '+Object.keys(window.webkit.messageHandlers).join(','));}catch(e){P('mhErr '+e);}}}catch(e){}"
-    "P('INSTALLED v5 '+location.href);"
+    "P('INSTALLED v5.7 '+location.href);"
     "})();";
 }
 
@@ -1867,7 +1922,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v5.6 (disable invalid auto-claim; rely on page complete) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v5.7 (full DOM candidates + all-task rotation + guide close) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
