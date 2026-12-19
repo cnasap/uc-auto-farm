@@ -15,6 +15,7 @@
 // v2.2  加 BOOT/HB 心跳诊断日志（查是否 tick 在跑）；visit 跳过农场内部子任务；
 // v2.3  BOOT/HB 打印真实 location.href + title；isFarm 兜底放宽(解码URL/正则 baba farm)
 // v2.4  修 tick 前置 isFarm 拦截导致 doBoot 不执行；在夸克首页(m.quark.cn)自动跳转农场页；任务页浏览期间不跳转
+// v3.5  修“待领奖任务被 rep cap 挡住不领奖”的 bug：state=1 的任务改用 C.awarded 单独记录，不再走 C.rep 上限；统计本轮领到的金币(C.gain，prizes 里 win 的 amount 累加)并在 COIN DONE 输出
 // v3.4  金币任务调度优化：去掉所有“砸蛋”类任务(只给抽奖机会、dayTimes target=100，浪费预算)；队列排序 待领奖(state1)优先 → 名字含金币/现金/提现/签到 → 其余；名字含金币的任务重复上限16次、其他10次；TASK_NOT_FOUND 记入 dead 不再重试；单次进页预算80次 trigger
 // v3.3  修农场->金币不跳转：去掉 qkaf_jumped 每日一次限制，改为每次页面加载只跳一次(A.jumpAt)；农场页 boot 时若今日已完成直接进 done 阶段3秒后跳福利中心；补 case done
 // v3.2  金币任务执行 v0：通过 webpack require 拿 1623.createTaskApi()，调 fetchTaskModule() dump 任务模块+任务清单(COIN TMOD/COIN tasks)，然后逐个用 api.trigger({taskId,phase:complete/award,target,entry})(H5 原版签名+baxia) 触发，记录 COIN TRIG 返回的 state/dayTimes/prizes；重复型任务按 dayTimes 循环(上限9次/任务)
@@ -382,21 +383,21 @@ static NSString *QKInjectJS(void) {
     @"arr=arr.filter(function(t){var nm=String(t.name||'');if(/砸蛋/.test(nm)){return false;}return true;});arr.sort(function(x,y){var sx=x.state===1?0:1,sy=y.state===1?0:1;if(sx!==sy){return sx-sy;}var px=/金币|现金|提现|签到/.test(String(x.name||''))?0:1,py=/金币|现金|提现|签到/.test(String(y.name||''))?0:1;return px-py;});C.tasks=arr;C.ti=0;P('COIN queue n='+arr.length+' :: '+arr.slice(0,20).map(function(t){return t.id+':'+String(t.name||'').slice(0,12)+':s'+t.state+':'+(t.target||0)+':'+(t.taskType||'');}).join(' | '));},function(e){C.busy=0;C.step=1;P('COIN fetchTaskModule ERR '+String((e&&e.message)||e||JSON.stringify(e)).slice(0,200));});\n"
     @"return;}\n"
     @"if(C.step!==1){return;}\n"
-    @"if(C.ti>=C.tasks.length){C.done=1;P('COIN DONE');return;}\n"
+    @"if(C.ti>=C.tasks.length){C.done=1;P('COIN DONE gain='+(C.gain||0)+' budget='+(C.budget||0));return;}\n"
     @"var t=C.tasks[C.ti];\n"
     @"if(C.dead&&C.dead[t.id]){C.ti++;return;}\n"
     @"if(t.state===2||t.state===3){C.ti++;return;}\n"
     @"if(t.event==='store'){C.ti++;return;}\n"
-    @"if((C.budget||0)>=80){C.done=1;P('COIN budget reached');return;}\n"
+    @"if((C.budget||0)>=80){C.done=1;P('COIN budget reached gain='+(C.gain||0));return;}\n"
     @"if(t.taskType&&t.taskType!=='everydayTimes'&&t.taskType!=='everyday'&&t.taskType!=='newUser'&&t.state!==1){P('COIN skip id='+t.id+' type='+t.taskType+' s='+t.state);C.ti++;return;}\n"
-    @"var cap=t.state===1?1:(/金币/.test(String(t.name||''))?16:10);\n"
-    @"if((C.rep[t.id]||0)>=cap){P('COIN rep cap id='+t.id);C.ti++;return;}\n"
-    @"C.rep[t.id]=(C.rep[t.id]||0)+1;C.budget=(C.budget||0)+1;C.busy=1;C.busyAt=Date.now();\n"
+    @"C.awarded=C.awarded||{};\n"
     @"var payload={taskId:t.id,phase:'complete',target:t.target||1,entry:''};\n"
-    @"if(t.state===1){payload.phase='award';C.awardMode=1;}else{C.awardMode=0;}\n"
+    @"if(t.state===1){if(C.awarded[t.id]){C.ti++;return;}C.awarded[t.id]=1;payload.phase='award';C.awardMode=1;}else{var cap=/金币/.test(String(t.name||''))?16:10;if((C.rep[t.id]||0)>=cap){P('COIN rep cap id='+t.id);C.ti++;return;}C.awardMode=0;}\n"
+    @"C.rep[t.id]=(C.rep[t.id]||0)+1;C.budget=(C.budget||0)+1;C.busy=1;C.busyAt=Date.now();\n"
     @"Promise.resolve(C.api.trigger(payload,{})).then(function(res){C.busy=0;\n"
     @"var st=res&&res.state!==undefined?res.state:(res&&res.task?res.task.state:'?');\n"
     @"var tk=res&&res.task||{};var pr=tk.prizes||(res&&res.prizes)||[];\n"
+    @"if(pr&&pr.length){try{for(var z=0;z<pr.length;z++){if(pr[z]&&pr[z].win){C.gain=(C.gain||0)+(pr[z].amount||0);}}}catch(e){}}\n"
     @"P('COIN TRIG '+payload.phase+' ok id='+t.id+' '+String(t.name||'').slice(0,12)+' -> state='+st+(tk.dayTimes?' day='+tk.dayTimes.progress+'/'+tk.dayTimes.target:'')+' prizes='+JSON.stringify(pr||[]).slice(0,120)+' raw='+JSON.stringify(res||{}).slice(0,220));\n"
     @"if(C.awardMode){C.ti++;}\n"
     @"else if(tk.state===1){t.state=1;}\n"
@@ -534,7 +535,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafReset=function(){P('RESET');A.phase='boot';A.tick=0;A.busy=0;A.tCur=0;A.cCur=0;A.todo=[];A.claim=[];A.allTasks=[];A.uiTasks=[];A.uiMsg='';A.waterOk=0;A.compOk=0;A.compFail=0;A.claimOk=0;A.claimFail=0;A.waterFail=0;lsDel('qkaf_done_day');lsDel('qkaf_visited');};\n"
     @"window.__qkafUI=function(){try{\n"
     @"if(!isFarm()){return '';}\n"
-    @"var s='夸克农场 v3.4 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
+    @"var s='夸克农场 v3.5 '+(window.__qkafEnabled===0?'【关】':'【开】')+'\\n';\n"
     @"s+='阶段: '+A.phase+'\\n';\n"
     @"s+='剩余施肥: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
     @"s+='浇水: '+A.waterOk+'  完成: '+A.compOk+'/'+A.compFail+'  领奖: '+A.claimOk+'/'+A.claimFail+'\\n';\n"
@@ -564,7 +565,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('QKAutoFarm v3.4 JS installed');\n"
+    @"P('QKAutoFarm v3.5 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -632,7 +633,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v3.4 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== QKAutoFarm v3.5 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
