@@ -828,7 +828,7 @@ static NSString *UCInjectJS(void) {
     "try{var _wk=[];for(var _k in window){try{if(/uc|web|bridge|jsb|sign|windvane|prompt|ali|sg|security|message/i.test(_k)&&_k.indexOf('__ucaf')<0)_wk.push(_k);}catch(e){}}"
     "P('WINKEYS '+_wk.join(',').slice(0,500));}catch(e){}"
     "try{if(window.webkit&&window.webkit.messageHandlers){try{P('MSGHANDLERS '+Object.keys(window.webkit.messageHandlers).join(','));}catch(e){P('mhErr '+e);}}}catch(e){}"
-    "P('INSTALLED v6.2 '+location.href);"
+    "P('INSTALLED v6.3 '+location.href);"
     "})();";
 }
 
@@ -867,6 +867,8 @@ static NSString *ucNativeLabelText(UIView *v) {
 // v2.9：原生点到「跳过/残忍离开」后通知页面 JS —— 本轮广告已返回，任务计数会自动 +1。
 // v3.4：时间戳同时保存在原生侧，每次 pump 重新推给页面，避免广告页切换导致 JS 上下文重置丢标记。
 static NSTimeInterval ucLastNativeSkipAt = 0;
+// v6.3：当前广告弹层首次出现时刻（用于观察期，防「秒跳过」让 x600 来不及播完）
+static NSTimeInterval ucAdOverlayStartAt = 0;
 static void ucNotifyNativeSkip(NSString *txt) {
     // v5.8：「残忍离开」是放弃奖励确认，不能当成「广告看完返回」；只认「跳过」类按钮。
     if ([txt rangeOfString:@"跳过"].location == NSNotFound) return;
@@ -1389,6 +1391,15 @@ static BOOL ucDeclineOpenApp(void) {
 }
 // v5.9：广告弹层（跳过/残忍离开/退出将失去奖励/继续体验）存在时返回 YES。
 // 此时 ucAutoOpenTaskPage 的坐标兜底点右下角会打断广告页 → 掉到助力页，必须禁止。
+// v6.3：判断一个控件文案是否为广告「跳过」按钮（精确，避免误伤普通页面）
+static BOOL trimIsSkip(NSString *s) {
+    if (!s) return NO;
+    NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([t isEqualToString:@"跳过"] || [t isEqualToString:@"跳过广告"] ||
+        [t rangeOfString:@"s|跳过"].location != NSNotFound ||
+        [t rangeOfString:@"秒|跳过"].location != NSNotFound) return YES;
+    return NO;
+}
 static BOOL ucAdOverlayPresent(void) {
     NSMutableArray *labels = [NSMutableArray array];
     NSInteger cnt = 0;
@@ -1400,7 +1411,9 @@ static BOOL ucAdOverlayPresent(void) {
         if ([s rangeOfString:@"残忍离开"].location != NSNotFound ||
             [s rangeOfString:@"退出将失去奖励"].location != NSNotFound ||
             [s rangeOfString:@"再看几秒就能领"].location != NSNotFound ||
-            [s rangeOfString:@"继续体验"].location != NSNotFound) return YES;
+            [s rangeOfString:@"继续体验"].location != NSNotFound ||
+            [s rangeOfString:@"查看详情"].location != NSNotFound ||   // v6.3：落地页广告
+            trimIsSkip(s)) return YES;                                // v6.3：跳过按钮本身
     }
     return NO;
 }
@@ -1423,6 +1436,17 @@ static BOOL ucHoldNativeSkip(void) {
 static void ucNativeTimerTick(void) {
     if (!ucafEnabled || !ucSceneActive) return;   // 只在任务场景内点原生按钮
     if (ucHoldNativeSkip()) return;               // v3.1：外部体验页不点跳过
+    // v6.3 观察期：广告弹层刚出现的前 6 秒不点「跳过」——日志实证 15 轮都在弹出同一秒
+    // 就点跳过（CLICK 与 跳过 同为 13:27:32），x600 刚 setRate 还没播完就被放弃，complete=0。
+    // 给视频/SDK 6 秒完成窗口；期间照常记录弹层起点，超时后回到用户的跳过循环。
+    BOOL adVis = ucAdOverlayPresent();
+    double nowT = [NSDate date].timeIntervalSince1970;
+    if (adVis) {
+        if (ucAdOverlayStartAt <= 0) { ucAdOverlayStartAt = nowT; UCLog(@"AD OBSERVE start (hold skip 6s for x600)"); }
+        if (nowT - ucAdOverlayStartAt < 6.0) return;
+    } else {
+        ucAdOverlayStartAt = 0;
+    }
     static NSInteger dumpCounter = 0;
     NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
     for (UIWindow *w in wins) {
@@ -2009,7 +2033,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     [ud removeObjectForKey:@"ucaf_enabled"];
     [ud synchronize];
     ucafEnabled = YES;
-    UCLog(@"=== UCAutoFarm v6.2 (reenter limit + nofill switch) loaded | enabled=1 ===");
+    UCLog(@"=== UCAutoFarm v6.3 (ad observe window before skip) loaded | enabled=1 ===");
 
     // 模块1+2：goodbyeads 移植（秒过 + 广告域名拦截）
     installAVPlayerHook();
