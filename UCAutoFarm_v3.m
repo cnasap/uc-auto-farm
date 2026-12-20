@@ -7,7 +7,7 @@
 //       5) /task/drawCustomTaskAward(TOMORROW_GIFT) 领肥料
 //       6) 需要访问页面的任务：自动跳转任务 url，等 14 秒自动回农场，再重试 complete
 //       7) 悬浮窗：农开/农关 开关 + 列表面板（阶段/施肥数/肥料/任务进度列表）+ 重跑
-// 日志：<App沙盒>/Documents/qk_autofarm.log
+// 日志：<App沙盒>/Documents/uc_autofarm.log
 // v1.0  2026-12-19 首版
 // v1.1  修 kps 获取(account.getUserInfo) + 回调式 ucapi
 // v1.2  补 isHttps:false + UT/SIGN 诊断日志
@@ -35,7 +35,7 @@ static NSString *QKLogPath(void) {
     static NSString *p = nil; static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-        p = [doc stringByAppendingPathComponent:@"qk_autofarm.log"];
+        p = [doc stringByAppendingPathComponent:@"uc_autofarm.log"];
     });
     return p;
 }
