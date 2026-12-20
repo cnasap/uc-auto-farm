@@ -15,12 +15,12 @@
 // v2.2  加 BOOT/HB 心跳诊断日志（查是否 tick 在跑）；visit 跳过农场内部子任务；
 // v2.3  BOOT/HB 打印真实 location.href + title；isFarm 兜底放宽(解码URL/正则 baba farm)
 // v2.4  修 tick 前置 isFarm 拦截导致 doBoot 不执行；在夸克首页(m.quark.cn)自动跳转农场页；任务页浏览期间不跳转
-// v3.11  TASK_NOT_FOUND 的任务 id 写入 localStorage(qkcoin_dead_day/qkcoin_dead_ids)，当天后续每次跑直接跳过，不再每个 not found 任务白等 2.6 秒\n// v3.11  金币队列过滤加强：名字含 砸蛋/金蛋 一律剔除，且只保留 state=0(未完成) 或 1(待领奖) 的任务(跳过 state=7 今日已完成，之前白打了好几个 state=7 的 trigger)\n// v3.11  修“待领奖任务被 rep cap 挡住不领奖”的 bug：state=1 的任务改用 C.awarded 单独记录，不再走 C.rep 上限；统计本轮领到的金币(C.gain，prizes 里 win 的 amount 累加)并在 COIN DONE 输出
-// v3.11  金币任务调度优化：去掉所有“砸蛋”类任务(只给抽奖机会、dayTimes target=100，浪费预算)；队列排序 待领奖(state1)优先 → 名字含金币/现金/提现/签到 → 其余；名字含金币的任务重复上限16次、其他10次；TASK_NOT_FOUND 记入 dead 不再重试；单次进页预算80次 trigger
-// v3.11  修农场->金币不跳转：去掉 qkaf_jumped 每日一次限制，改为每次页面加载只跳一次(A.jumpAt)；农场页 boot 时若今日已完成直接进 done 阶段3秒后跳福利中心；补 case done
-// v3.11  金币任务执行 v0：通过 webpack require 拿 1623.createTaskApi()，调 fetchTaskModule() dump 任务模块+任务清单(COIN TMOD/COIN tasks)，然后逐个用 api.trigger({taskId,phase:complete/award,target,entry})(H5 原版签名+baxia) 触发，记录 COIN TRIG 返回的 state/dayTimes/prizes；重复型任务按 dayTimes 循环(上限9次/任务)
+// v3.12  TASK_NOT_FOUND 的任务 id 写入 localStorage(qkcoin_dead_day/qkcoin_dead_ids)，当天后续每次跑直接跳过，不再每个 not found 任务白等 2.6 秒\n// v3.12  金币队列过滤加强：名字含 砸蛋/金蛋 一律剔除，且只保留 state=0(未完成) 或 1(待领奖) 的任务(跳过 state=7 今日已完成，之前白打了好几个 state=7 的 trigger)\n// v3.12  修“待领奖任务被 rep cap 挡住不领奖”的 bug：state=1 的任务改用 C.awarded 单独记录，不再走 C.rep 上限；统计本轮领到的金币(C.gain，prizes 里 win 的 amount 累加)并在 COIN DONE 输出
+// v3.12  金币任务调度优化：去掉所有“砸蛋”类任务(只给抽奖机会、dayTimes target=100，浪费预算)；队列排序 待领奖(state1)优先 → 名字含金币/现金/提现/签到 → 其余；名字含金币的任务重复上限16次、其他10次；TASK_NOT_FOUND 记入 dead 不再重试；单次进页预算80次 trigger
+// v3.12  修农场->金币不跳转：去掉 qkaf_jumped 每日一次限制，改为每次页面加载只跳一次(A.jumpAt)；农场页 boot 时若今日已完成直接进 done 阶段3秒后跳福利中心；补 case done
+// v3.12  金币任务执行 v0：通过 webpack require 拿 1623.createTaskApi()，调 fetchTaskModule() dump 任务模块+任务清单(COIN TMOD/COIN tasks)，然后逐个用 api.trigger({taskId,phase:complete/award,target,entry})(H5 原版签名+baxia) 触发，记录 COIN TRIG 返回的 state/dayTimes/prizes；重复型任务按 dayTimes 循环(上限9次/任务)
 // v3.1  金币探针改进：用 webpack require 的 r.m(模块工厂表) 而非 r.c 枚举，按工厂源码含 welfare/v5|vault|signin|task_action 过滤后 require 并列出导出名+标签(TRIGGER/SIGNIN/VAULT/RESOURCE/HOME/TASK_ACTION)；H5F URL 日志加长到 620 字符
-// v3.11  融合探针：农场跑完自动跳福利中心(金币任务页)，该页上嗅探 welfare/diamond/coral 全部请求并 dump webpack 模块里含 welfare/v5 的导出函数(COIN exports 行，供 v3.1 调 H5 自身模块)；广告/视频等带 dayTimes 的任务统一循环 complete 直到 target(上限15次/任务)
+// v3.12  融合探针：农场跑完自动跳福利中心(金币任务页)，该页上嗅探 welfare/diamond/coral 全部请求并 dump webpack 模块里含 welfare/v5 的导出函数(COIN exports 行，供 v3.1 调 H5 自身模块)；广告/视频等带 dayTimes 的任务统一循环 complete 直到 target(上限15次/任务)
 // v2.8  广告任务(quark_motivational_video)按 dayTimes.progress<target 自动循环 complete(上限12次/任务)；只有 curTask.state===1 的才进领奖队列(之前把已领/可重复领的都塞进去，导致领奖把广告任务打回未完成)；DRAWGIFT 改调 H5 模块 7802.Ue(kps,TOMORROW_GIFT)；自动跳回农场只限 m.quark.cn/quark.cn 等主域，不再抢用户正在看的福利中心页；localStorage 单实例锁防多 WebView 并发跑两套
 // v2.7  不再自己拼签名：通过页面 webpackChunk runtime 拿到 H5 的 require，调用 H5 自己的 7547(sign.A)/7417(Ve取ut)/5228(http.A.post) 发 triggerSignIn / triggerTask（URL参数uc_param_str+fve与H5一致），失败时才回退自签
 // v2.6  原生pump跳过about:blank空WebView(降噪)；visit回农场用 window.name 跨域携带回跳时间(修外链任务页回不来)；签到失败时自动点击H5页面“签到”按钮走H5原生流程并嗅探其请求
@@ -278,7 +278,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.11';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.12';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"window.__qkafA=A;\n"
@@ -364,8 +364,10 @@ static NSString *QKInjectJS(void) {
     @"P('UCUT url len='+fu.length);fin(fu);});}\n"
     @"function ucSign(text){return new Promise(function(resolve){try{var r=getWp();var m=r&&r(17417);if(m&&typeof m.jt==='function'){Promise.resolve(m.jt({text:text,salt:SALT})).then(function(x){var sg='';if(typeof x==='string'){sg=x;}else if(x&&typeof x.sign==='string'){sg=x.sign;}else if(x&&x.data&&typeof x.data.sign==='string'){sg=x.data.sign;}else if(x&&typeof x.output_text==='string'){sg=x.output_text;}resolve(sg);},function(e){P('UCSIGN err '+String(e).slice(0,60));resolve('');});return;}P('UCSIGN no jt');}catch(e){P('UCSIGN ex '+String(e).slice(0,60));}resolve('');});}\n"
     @"function ucPost(path,body){try{return fetch(HOST+path,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json();});}catch(e){return Promise.reject(e);}}\n"
-    @"h5Signin=function(){return ucGetUt().then(function(ut){var kps=getKps(),rid=uuid();var text=kps+ut+APP+rid;P('UCSIGNIN utLen='+ut.length+' textLen='+text.length);return ucSign(text).then(function(sign){P('UCSIGNIN signLen='+String(sign||'').length);if(!sign){return null;}var body={kps:kps,appId:APP,requestId:rid,sign:sign};return ucPost('/task/triggerSignIn',body).then(function(j){if(j&&j.success===false){P('UCSIGNIN RESP code='+j.code);if(j.code==='REQUEST_SIGN_INVALID'&&!window.__qkafJtDump){window.__qkafJtDump=1;ucDumpApi();}return {ok:false,code:j.code,j:j};}return {ok:true,j:j};},function(e){return {ok:false,code:'ERR',j:e};});});}).catch(function(e){P('UCSIGNIN_ERR '+String((e&&e.message)||e).slice(0,100));return null;});};\n"
-    @"h5Trig=function(t,type){if(window.__qkafSignBad>=2){return Promise.resolve(null);}return ucGetUt().then(function(ut){var kps=getKps(),rid=uuid();var text=kps+ut+APP+t.id+type+rid;P('UCTRIG id='+t.id+' type='+type+' utLen='+ut.length+' textLen='+text.length);return ucSign(text).then(function(sign){if(!sign){return null;}var body={kps:kps,appId:APP,taskId:t.id,type:type,requestId:rid,sign:sign,useUtCompleteTask:false,ext:'preExtraTaskRealNum:0'};return ucPost('/task/triggerTask',body).then(function(j){if(j&&j.success===false){P('UCTRIG RESP code='+j.code+' id='+t.id);if(j.code==='REQUEST_SIGN_INVALID'){window.__qkafSignBad=(window.__qkafSignBad||0)+1;if(!window.__qkafJtDump){window.__qkafJtDump=1;ucDumpApi();}return {ok:false,code:j.code,j:j};}return {ok:false,code:j.code,j:j};}return {ok:true,j:j};},function(e){return {ok:false,code:'ERR',j:e};});});}).catch(function(e){P('UCTRIG_ERR '+String((e&&e.message)||e).slice(0,100));return null;});};\n"
+    @"function ucRawUt(){return getUtFor(3);}\n"
+    @"function ucInvSign(text){return new Promise(function(resolve){try{if(typeof inv!=='function'){resolve('');return;}Promise.resolve(inv('spam.sign',{text:text,salt:SALT})).then(function(r){var o=norm(r);var sg=(o&&o.output_text)||'';P('UCSIGN ut'+(o&&o.ut?'':'')+' textLen='+text.length+' sgLen='+String(sg).length);resolve(sg);},function(e){P('UCSIGN inv err '+String(e).slice(0,60));resolve('');});}catch(e){P('UCSIGN inv ex '+String(e).slice(0,60));resolve('');}});}\n"
+    @"h5Signin=function(){return ucRawUt().then(function(ut){var kps=getKps(),rid=uuid();var text=kps+ut+APP+rid;P('UCSIGNIN utLen='+ut.length+' textLen='+text.length);return ucInvSign(text).then(function(sign){P('UCSIGNIN signLen='+String(sign||'').length);if(!sign){return null;}var body={kps:kps,appId:APP,requestId:rid,sign:sign};return ucPost('/task/triggerSignIn',body).then(function(j){if(j&&j.success===false){P('UCSIGNIN RESP code='+j.code);return {ok:false,code:j.code,j:j};}P('UCSIGNIN RESP OK');return {ok:true,j:j};},function(e){return {ok:false,code:'ERR',j:e};});});}).catch(function(e){P('UCSIGNIN_ERR '+String((e&&e.message)||e).slice(0,100));return null;});};\n"
+    @"h5Trig=function(t,type){if(window.__qkafSignBad>=4){return Promise.resolve(null);}return ucRawUt().then(function(ut){var kps=getKps(),rid=uuid();var text=kps+ut+APP+t.id+type+rid;P('UCTRIG id='+t.id+' type='+type+' utLen='+ut.length+' textLen='+text.length);return ucInvSign(text).then(function(sign){if(!sign){return null;}var body={kps:kps,appId:APP,taskId:t.id,type:type,requestId:rid,sign:sign,useUtCompleteTask:false};return ucPost('/task/triggerTask?fve=1.6.101',body).then(function(j){if(j&&j.success===false){P('UCTRIG RESP code='+j.code+' id='+t.id);window.__qkafSignBad=(window.__qkafSignBad||0)+1;return {ok:false,code:j.code,j:j};}P('UCTRIG RESP OK id='+t.id);return {ok:true,j:j};},function(e){return {ok:false,code:'ERR',j:e};});});}).catch(function(e){P('UCTRIG_ERR '+String((e&&e.message)||e).slice(0,100));return null;});};\n"
     @"function ucDumpJt(){try{var r=getWp();if(!r||!r.m){return;}var ks=Object.keys(r.m);var n=0;for(var i=0;i<ks.length&&n<8;i++){var src='';try{src=String(r.m[ks[i]]);}catch(e){continue;}var idx=src.indexOf('.jt)(');if(idx<0){idx=src.indexOf('jt)({');}if(idx>=0){n++;P('JTCALL k='+ks[i]+' '+src.slice(Math.max(0,idx-220),idx+140).replace(/\\s+/g,' '));}}P('JTCALL total='+n);}catch(e){P('JTCALL err '+String(e).slice(0,60));}}\n"
     @"function ucDumpApi(){try{var r=getWp();if(!r||!r.m){return;}var ks=Object.keys(r.m);for(var i=0;i<ks.length;i++){var src='';try{src=String(r.m[ks[i]]);}catch(e){continue;}var a=src.indexOf('triggerSignIn'),b=src.indexOf('triggerTask');if(a>=0||b>=0){var c=a>=0?a:b;P('UCAPI k='+ks[i]+' len='+src.length+' at='+c+' '+src.slice(Math.max(0,c-1600),c+1200).replace(/\\s+/g,' '));if(b>=0&&a>=0&&b-a>2000){P('UCAPI2 k='+ks[i]+' '+src.slice(Math.max(0,b-1600),b+1200).replace(/\\s+/g,' '));}}}}catch(e){P('UCAPI err '+String(e).slice(0,60));}}\n"
     @"function h5Signin(){\n"
@@ -570,7 +572,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafUI=function(){try{\n"
     @"if(isCoin()){\n"
     @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'[关]':'[开]');\n"
-    @"var cs='夸克金币 v3.11 '+en+'\\n';\n"
+    @"var cs='夸克金币 v3.12 '+en+'\\n';\n"
     @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
     @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
     @"if(C.boot){cs+='开始: '+new Date(C.start).toTimeString().slice(0,8)+'\\n';}\n"
@@ -588,7 +590,7 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"if(!isFarm()){return '';}\n"
     @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
-    @"var s='夸克农场 v3.11 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
+    @"var s='夸克农场 v3.12 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
     @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
     @"s+='剩余施肥次数: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
     @"s+='本轮施肥成功: '+A.waterOk+' 次  已领肥料: '+(A.farmGain||0)+'\\n';\n"
@@ -620,7 +622,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('UCAutoFarm v3.11 JS installed');\n"
+    @"P('UCAutoFarm v3.12 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -688,7 +690,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.11 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.12 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
