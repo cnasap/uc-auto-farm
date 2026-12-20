@@ -15,12 +15,12 @@
 // v2.2  加 BOOT/HB 心跳诊断日志（查是否 tick 在跑）；visit 跳过农场内部子任务；
 // v2.3  BOOT/HB 打印真实 location.href + title；isFarm 兜底放宽(解码URL/正则 baba farm)
 // v2.4  修 tick 前置 isFarm 拦截导致 doBoot 不执行；在夸克首页(m.quark.cn)自动跳转农场页；任务页浏览期间不跳转
-// v3.24  TASK_NOT_FOUND 的任务 id 写入 localStorage(qkcoin_dead_day/qkcoin_dead_ids)，当天后续每次跑直接跳过，不再每个 not found 任务白等 2.6 秒\n// v3.24  金币队列过滤加强：名字含 砸蛋/金蛋 一律剔除，且只保留 state=0(未完成) 或 1(待领奖) 的任务(跳过 state=7 今日已完成，之前白打了好几个 state=7 的 trigger)\n// v3.24  修“待领奖任务被 rep cap 挡住不领奖”的 bug：state=1 的任务改用 C.awarded 单独记录，不再走 C.rep 上限；统计本轮领到的金币(C.gain，prizes 里 win 的 amount 累加)并在 COIN DONE 输出
-// v3.24  金币任务调度优化：去掉所有“砸蛋”类任务(只给抽奖机会、dayTimes target=100，浪费预算)；队列排序 待领奖(state1)优先 → 名字含金币/现金/提现/签到 → 其余；名字含金币的任务重复上限16次、其他10次；TASK_NOT_FOUND 记入 dead 不再重试；单次进页预算80次 trigger
-// v3.24  修农场->金币不跳转：去掉 qkaf_jumped 每日一次限制，改为每次页面加载只跳一次(A.jumpAt)；农场页 boot 时若今日已完成直接进 done 阶段3秒后跳福利中心；补 case done
-// v3.24  金币任务执行 v0：通过 webpack require 拿 1623.createTaskApi()，调 fetchTaskModule() dump 任务模块+任务清单(COIN TMOD/COIN tasks)，然后逐个用 api.trigger({taskId,phase:complete/award,target,entry})(H5 原版签名+baxia) 触发，记录 COIN TRIG 返回的 state/dayTimes/prizes；重复型任务按 dayTimes 循环(上限9次/任务)
+// v3.25  TASK_NOT_FOUND 的任务 id 写入 localStorage(qkcoin_dead_day/qkcoin_dead_ids)，当天后续每次跑直接跳过，不再每个 not found 任务白等 2.6 秒\n// v3.25  金币队列过滤加强：名字含 砸蛋/金蛋 一律剔除，且只保留 state=0(未完成) 或 1(待领奖) 的任务(跳过 state=7 今日已完成，之前白打了好几个 state=7 的 trigger)\n// v3.25  修“待领奖任务被 rep cap 挡住不领奖”的 bug：state=1 的任务改用 C.awarded 单独记录，不再走 C.rep 上限；统计本轮领到的金币(C.gain，prizes 里 win 的 amount 累加)并在 COIN DONE 输出
+// v3.25  金币任务调度优化：去掉所有“砸蛋”类任务(只给抽奖机会、dayTimes target=100，浪费预算)；队列排序 待领奖(state1)优先 → 名字含金币/现金/提现/签到 → 其余；名字含金币的任务重复上限16次、其他10次；TASK_NOT_FOUND 记入 dead 不再重试；单次进页预算80次 trigger
+// v3.25  修农场->金币不跳转：去掉 qkaf_jumped 每日一次限制，改为每次页面加载只跳一次(A.jumpAt)；农场页 boot 时若今日已完成直接进 done 阶段3秒后跳福利中心；补 case done
+// v3.25  金币任务执行 v0：通过 webpack require 拿 1623.createTaskApi()，调 fetchTaskModule() dump 任务模块+任务清单(COIN TMOD/COIN tasks)，然后逐个用 api.trigger({taskId,phase:complete/award,target,entry})(H5 原版签名+baxia) 触发，记录 COIN TRIG 返回的 state/dayTimes/prizes；重复型任务按 dayTimes 循环(上限9次/任务)
 // v3.1  金币探针改进：用 webpack require 的 r.m(模块工厂表) 而非 r.c 枚举，按工厂源码含 welfare/v5|vault|signin|task_action 过滤后 require 并列出导出名+标签(TRIGGER/SIGNIN/VAULT/RESOURCE/HOME/TASK_ACTION)；H5F URL 日志加长到 620 字符
-// v3.24  融合探针：农场跑完自动跳福利中心(金币任务页)，该页上嗅探 welfare/diamond/coral 全部请求并 dump webpack 模块里含 welfare/v5 的导出函数(COIN exports 行，供 v3.1 调 H5 自身模块)；广告/视频等带 dayTimes 的任务统一循环 complete 直到 target(上限15次/任务)
+// v3.25  融合探针：农场跑完自动跳福利中心(金币任务页)，该页上嗅探 welfare/diamond/coral 全部请求并 dump webpack 模块里含 welfare/v5 的导出函数(COIN exports 行，供 v3.1 调 H5 自身模块)；广告/视频等带 dayTimes 的任务统一循环 complete 直到 target(上限15次/任务)
 // v2.8  广告任务(quark_motivational_video)按 dayTimes.progress<target 自动循环 complete(上限12次/任务)；只有 curTask.state===1 的才进领奖队列(之前把已领/可重复领的都塞进去，导致领奖把广告任务打回未完成)；DRAWGIFT 改调 H5 模块 7802.Ue(kps,TOMORROW_GIFT)；自动跳回农场只限 m.quark.cn/quark.cn 等主域，不再抢用户正在看的福利中心页；localStorage 单实例锁防多 WebView 并发跑两套
 // v2.7  不再自己拼签名：通过页面 webpackChunk runtime 拿到 H5 的 require，调用 H5 自己的 7547(sign.A)/7417(Ve取ut)/5228(http.A.post) 发 triggerSignIn / triggerTask（URL参数uc_param_str+fve与H5一致），失败时才回退自签
 // v2.6  原生pump跳过about:blank空WebView(降噪)；visit回农场用 window.name 跨域携带回跳时间(修外链任务页回不来)；签到失败时自动点击H5页面“签到”按钮走H5原生流程并嗅探其请求
@@ -278,7 +278,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.24';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.25';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -572,13 +572,13 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"function doDone(){if(A.uiMsg!=='今日已完成'){A.uiMsg='今日已完成';}lsSet('ucaf_done_day',todayStr()+'|'+VER);\n"
     @"if(!A.doneLogged){A.doneLogged=1;var _ds=statGet();_ds.fertGain=(_ds.fertGain||0)+(A.farmGain||0);_ds.water=(_ds.water||0)+(A.waterOk||0);_ds.comp=(_ds.comp||0)+(A.compOk||0);_ds.claim=(_ds.claim||0)+(A.claimOk||0);_ds.runs=(_ds.runs||0)+1;statSave(_ds);P('STAT 今日统计: 施肥 '+_ds.water+' 次 | 领肥料 +'+_ds.fertGain+' | 完成任务 '+_ds.comp+' | 领奖 '+_ds.claim+' | 肥料余额 '+(_ds.fertBal||'-')+' | 剩余施肥 '+(_ds.left||'-'));var ttt=Date.now()-(A.t0||Date.now());P('ALL DONE waterOk='+A.waterOk+' compOk='+A.compOk+'/'+A.compFail+' claimOk='+A.claimOk+'/'+A.claimFail+' totalTime='+fmtDur(ttt)+' ('+Math.round(ttt/1000)+'s)');}\n"
-    @"if(!A.jumpAt){A.jumpAt=Date.now();try{var SK2='ucaf_seq_'+todayStr();var sq2={};try{sq2=JSON.parse(lsGet(SK2,'{}')||'{}');}catch(e){}sq2=sq2||{};if(!sq2.wf){sq2.farm=1;sq2.coin=1;sq2.wf=1;sq2.jump=Date.now();lsSet(SK2,JSON.stringify(sq2));P('SEQ farm done -> open walfare in 3s');setTimeout(function(){try{location.href='https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true&compass_params=name:uclitewelfarenew&uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp';}catch(e){}},3000);}}catch(e){}}}\n"
+    @"if(!A.jumpAt){A.jumpAt=Date.now();try{var SK2='ucaf_seq_'+todayStr();var sq2={};try{sq2=JSON.parse(lsGet(SK2,'{}')||'{}');}catch(e){}sq2=sq2||{};if(!sq2.wf||Date.now()-(sq2.wfj||0)>20000){sq2.farm=1;sq2.coin=1;sq2.wf=1;sq2.wfj=Date.now();sq2.jump=Date.now();lsSet(SK2,JSON.stringify(sq2));P('SEQ farm done -> open walfare in 3s');setTimeout(function(){try{location.href='https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true&compass_params=name:uclitewelfarenew&uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp';}catch(e){}},3000);}}catch(e){}}}\n"
     @"window.__qkafSetEnabled=function(v){v=v?1:0;if(window.__qkafEnabled===v){return;}window.__qkafEnabled=v;P('EN='+v);};\n"
     @"window.__qkafReset=function(){P('RESET');A.phase='boot';A.tick=0;A.busy=0;A.tCur=0;A.cCur=0;A.todo=[];A.claim=[];A.allTasks=[];A.uiTasks=[];A.uiMsg='';A.waterOk=0;A.compOk=0;A.compFail=0;A.claimOk=0;A.claimFail=0;A.waterFail=0;lsDel('ucaf_done_day');lsDel('ucaf_visited');};\n"
     @"window.__qkafUI=function(){try{\n"
     @"if(isCoin()){\n"
     @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'[关]':'[开]');\n"
-    @"var cs='夸克金币 v3.24 '+en+'\\n';\n"
+    @"var cs='夸克金币 v3.25 '+en+'\\n';\n"
     @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
     @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
     @"if(C.boot){cs+='开始: '+new Date(C.start).toTimeString().slice(0,8)+'\\n';}\n"
@@ -596,7 +596,7 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"if(!isFarm()){return '';}\n"
     @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
-    @"var s='UC农场 v3.24 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
+    @"var s='UC农场 v3.25 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
     @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
     @"s+='已用时间: '+fmtDur(Date.now()-(A.t0||Date.now()))+'  当前阶段耗时: '+fmtDur(Date.now()-(A.phaseAt||Date.now()))+'\\n';\n"
     @"s+='剩余施肥次数: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
@@ -610,7 +610,7 @@ static NSString *QKInjectJS(void) {
     @"}catch(e){return 'UI ERR '+e;}};\n"
     @"window.__qkafTick=function(){try{A.tick++;\n"
     @"if(A.tick%12===0&&!A.busy&&isFarm()){P('HB phase='+A.phase+' tick='+A.tick+' en='+(window.__qkafEnabled===0?'0':'1')+' left='+A.left+' url='+String(location.href||'').slice(0,70));}\n"
-    @"if(checkBack()){return;}\n"
+    @"if(!isCoin()&&checkBack()){return;}\n"
     @"if(window.__qkafEnabled===0){return;}\n"
     @"if(isCoin()&&A.coin&&A.coin.done){return;}\n"
     @"if(isFarm()&&A.phase!=='done'&&!isCoin()&&!lockOk()){A.uiMsg='另一窗口运行中';return;}\n"
@@ -629,7 +629,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"P('UCAutoFarm v3.24 JS installed');\n"
+    @"P('UCAutoFarm v3.25 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -697,7 +697,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.24 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.25 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
