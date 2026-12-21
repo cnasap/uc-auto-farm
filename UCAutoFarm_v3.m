@@ -278,7 +278,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.49';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.50';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -586,7 +586,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafUI=function(){try{\n"
     @"if(isCoin()){\n"
     @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'[关]':'[开]');\n"
-    @"var cs='夸克金币 v3.49 '+en+'\\n';\n"
+    @"var cs='夸克金币 v3.50 '+en+'\\n';\n"
     @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
     @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
     @"if(C.boot){cs+='开始: '+new Date(C.start).toTimeString().slice(0,8)+'\\n';}\n"
@@ -605,7 +605,7 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"if(!isFarm()){return '';}\n"
     @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
-    @"var s='UC农场 v3.49 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
+    @"var s='UC农场 v3.50 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
     @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
     @"s+='已用时间: '+fmtDur(Date.now()-(A.t0||Date.now()))+'  当前阶段耗时: '+fmtDur(Date.now()-(A.phaseAt||Date.now()))+'\\n';\n"
     @"s+='剩余施肥次数: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
@@ -618,8 +618,8 @@ static NSString *QKInjectJS(void) {
     @"return s;\n"
     @"}catch(e){return 'UI ERR '+e;}};\n"
     @"function domClickBtn(kw){try{var els=document.querySelectorAll('div,span,button,a,p');for(var i=0;i<els.length;i++){var e=els[i];var tx=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();if(tx==='去完成'&&e.children.length<=1){var p=e.parentElement;for(var k=0;k<4&&p;k++){var pt=(p.innerText||'').replace(/\\s+/g,' ');if(pt.indexOf(kw)>=0){try{if(e.scrollIntoView)e.scrollIntoView({block:'center'});}catch(x){}try{e.click();}catch(x){}return true;}p=p.parentElement;}}}}catch(e){}return false;}\n"
-    @"function ucCoinDomStep(){try{if(window.__qkafEnabled===0){return;}var nx=Number(lsGet('ucaf_cdom_next','0'))||0;if(Date.now()<nx){return;}var day=todayStr();var ck='ucaf_cdom_'+day;var cnt={};try{cnt=JSON.parse(lsGet(ck,'{}')||'{}');}catch(e){cnt={};}var kws=['点击任意广告','去福利商城','从首页访问福利猪','打卡100%','去UC芭芭农场','去体验AI黄历','刷一部你喜欢的短剧','看直播'];for(var i=0;i<kws.length;i++){var kw=kws[i];if((cnt[kw]||0)>=1){continue;}if(domClickBtn(kw)){cnt[kw]=(cnt[kw]||0)+1;lsSet(ck,JSON.stringify(cnt));lsSet('ucaf_cdom_next',String(Date.now()+28000+Math.floor(Math.random()*14000)));P('COINDOM click ['+kw+'] url='+String(location.href||'').slice(0,80));setTimeout(function(){try{if(window.__qkafEnabled===0){return;}if(!isCoin()){var wf=lsGet('ucaf_wfurl','')||'https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true&compass_params=name:uclitewelfarenew';P('COINDOM return to walfare from '+String(location.href||'').slice(0,60));location.href=wf;}}catch(e){}},15000);return;}}}catch(e){P('COINDOM err '+String(e).slice(0,80));}}\n"
-    @"function farmAdStep(){try{if(window.__qkafEnabled===0){return;}var nx=Number(lsGet('ucaf_fad_next','0'))||0;if(Date.now()<nx){return;}var day=todayStr();var ck='ucaf_fad_'+day;var n=Number(lsGet(ck,'0'))||0;if(n>=10){return;}var done=false;if(domClickBtn('看视频得巨额肥料')){done=true;P('FARMAD click task-row 看视频得巨额肥料');}if(!done){var els=document.querySelectorAll('div,span,p,a');for(var i=0;i<els.length&&!done;i++){var e=els[i];if(e.children.length>2){continue;}var tx=(e.innerText||'').replace(/\\s+/g,' ').trim();if(tx.length<16&&/看视频\\s*[（(]\\s*\\d+\\s*\\/\\s*\\d+/.test(tx)){var cl=e.closest('[class]')||e;try{if(cl.click)cl.click();if(e.click)e.click();}catch(x){}done=true;P('FARMAD click bubble ['+tx+']');}}}if(done){n++;lsSet(ck,String(n));lsSet('ucaf_fad_next',String(Date.now()+40000+Math.floor(Math.random()*15000)));P('FARMAD attempt '+n+'/10');}}catch(e){P('FARMAD err '+String(e).slice(0,80));}}\n"
+    @"function ucCoinDomStep(){if(window.__qkafEnabled===0){return;}if(!A.cdomOff){A.cdomOff=1;P('COINDOM disabled: silent mode, 元宝仅走直调');}}\n"
+    @"function farmAdStep(){try{if(window.__qkafEnabled===0){return;}var nx=Number(lsGet('ucaf_fad_next','0'))||0;if(Date.now()<nx){return;}var day=todayStr();var ck='ucaf_fad_'+day;var st={};try{st=JSON.parse(lsGet(ck,'{}')||'{}');}catch(e){st={};}var nA=Number(st.a||0),nB=Number(st.b||0);var acted='';if(nA<10&&domClickBtn('看视频得巨额肥料')){st.a=nA+1;acted='row 看视频得巨额肥料 '+st.a+'/10';}else if(nB<10){var els=document.querySelectorAll('div,span,p,a');for(var i=0;i<els.length&&!acted;i++){var e=els[i];if(e.children.length>2){continue;}var tx=(e.innerText||'').replace(/\\s+/g,' ').trim();if(tx.length<16&&/看视频\\s*[（(]\\s*\\d+\\s*\\/\\s*\\d+/.test(tx)){var cl=e.closest('[class]')||e;try{if(cl.click)cl.click();if(e.click)e.click();}catch(x){}st.b=nB+1;acted='bubble ['+tx+'] '+st.b+'/10';}}}if(acted){lsSet(ck,JSON.stringify(st));lsSet('ucaf_fad_next',String(Date.now()+11000+Math.floor(Math.random()*6000)));P('FARMAD click '+acted);}}catch(e){P('FARMAD err '+String(e).slice(0,80));}}\n"
     @"window.__qkafTick=function(){try{A.tick++;\n"
     @"if(A.tick%12===0&&!A.busy&&isFarm()){P('HB phase='+A.phase+' tick='+A.tick+' en='+(window.__qkafEnabled===0?'0':'1')+' left='+A.left+' url='+String(location.href||'').slice(0,70));}\n"
     @"if(window.__qkafEnabled===0){return;}\n"
@@ -641,7 +641,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}P('UCAutoFarm v3.49 JS installed');\n"
+    @"try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}P('UCAutoFarm v3.50 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -709,7 +709,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.49 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.50 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
