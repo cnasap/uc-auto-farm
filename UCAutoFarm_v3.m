@@ -15,12 +15,12 @@
 // v2.2  加 BOOT/HB 心跳诊断日志（查是否 tick 在跑）；visit 跳过农场内部子任务；
 // v2.3  BOOT/HB 打印真实 location.href + title；isFarm 兜底放宽(解码URL/正则 baba farm)
 // v2.4  修 tick 前置 isFarm 拦截导致 doBoot 不执行；在夸克首页(m.quark.cn)自动跳转农场页；任务页浏览期间不跳转
-// v3.45  TASK_NOT_FOUND 的任务 id 写入 localStorage(qkcoin_dead_day/qkcoin_dead_ids)，当天后续每次跑直接跳过，不再每个 not found 任务白等 2.6 秒\n// v3.45  金币队列过滤加强：名字含 砸蛋/金蛋 一律剔除，且只保留 state=0(未完成) 或 1(待领奖) 的任务(跳过 state=7 今日已完成，之前白打了好几个 state=7 的 trigger)\n// v3.45  修“待领奖任务被 rep cap 挡住不领奖”的 bug：state=1 的任务改用 C.awarded 单独记录，不再走 C.rep 上限；统计本轮领到的金币(C.gain，prizes 里 win 的 amount 累加)并在 COIN DONE 输出
-// v3.45  金币任务调度优化：去掉所有“砸蛋”类任务(只给抽奖机会、dayTimes target=100，浪费预算)；队列排序 待领奖(state1)优先 → 名字含金币/现金/提现/签到 → 其余；名字含金币的任务重复上限16次、其他10次；TASK_NOT_FOUND 记入 dead 不再重试；单次进页预算80次 trigger
-// v3.45  修农场->金币不跳转：去掉 qkaf_jumped 每日一次限制，改为每次页面加载只跳一次(A.jumpAt)；农场页 boot 时若今日已完成直接进 done 阶段3秒后跳福利中心；补 case done
-// v3.45  金币任务执行 v0：通过 webpack require 拿 1623.createTaskApi()，调 fetchTaskModule() dump 任务模块+任务清单(COIN TMOD/COIN tasks)，然后逐个用 api.trigger({taskId,phase:complete/award,target,entry})(H5 原版签名+baxia) 触发，记录 COIN TRIG 返回的 state/dayTimes/prizes；重复型任务按 dayTimes 循环(上限9次/任务)
+// v3.46  TASK_NOT_FOUND 的任务 id 写入 localStorage(qkcoin_dead_day/qkcoin_dead_ids)，当天后续每次跑直接跳过，不再每个 not found 任务白等 2.6 秒\n// v3.46  金币队列过滤加强：名字含 砸蛋/金蛋 一律剔除，且只保留 state=0(未完成) 或 1(待领奖) 的任务(跳过 state=7 今日已完成，之前白打了好几个 state=7 的 trigger)\n// v3.46  修“待领奖任务被 rep cap 挡住不领奖”的 bug：state=1 的任务改用 C.awarded 单独记录，不再走 C.rep 上限；统计本轮领到的金币(C.gain，prizes 里 win 的 amount 累加)并在 COIN DONE 输出
+// v3.46  金币任务调度优化：去掉所有“砸蛋”类任务(只给抽奖机会、dayTimes target=100，浪费预算)；队列排序 待领奖(state1)优先 → 名字含金币/现金/提现/签到 → 其余；名字含金币的任务重复上限16次、其他10次；TASK_NOT_FOUND 记入 dead 不再重试；单次进页预算80次 trigger
+// v3.46  修农场->金币不跳转：去掉 qkaf_jumped 每日一次限制，改为每次页面加载只跳一次(A.jumpAt)；农场页 boot 时若今日已完成直接进 done 阶段3秒后跳福利中心；补 case done
+// v3.46  金币任务执行 v0：通过 webpack require 拿 1623.createTaskApi()，调 fetchTaskModule() dump 任务模块+任务清单(COIN TMOD/COIN tasks)，然后逐个用 api.trigger({taskId,phase:complete/award,target,entry})(H5 原版签名+baxia) 触发，记录 COIN TRIG 返回的 state/dayTimes/prizes；重复型任务按 dayTimes 循环(上限9次/任务)
 // v3.1  金币探针改进：用 webpack require 的 r.m(模块工厂表) 而非 r.c 枚举，按工厂源码含 welfare/v5|vault|signin|task_action 过滤后 require 并列出导出名+标签(TRIGGER/SIGNIN/VAULT/RESOURCE/HOME/TASK_ACTION)；H5F URL 日志加长到 620 字符
-// v3.45  融合探针：农场跑完自动跳福利中心(金币任务页)，该页上嗅探 welfare/diamond/coral 全部请求并 dump webpack 模块里含 welfare/v5 的导出函数(COIN exports 行，供 v3.1 调 H5 自身模块)；广告/视频等带 dayTimes 的任务统一循环 complete 直到 target(上限15次/任务)
+// v3.46  融合探针：农场跑完自动跳福利中心(金币任务页)，该页上嗅探 welfare/diamond/coral 全部请求并 dump webpack 模块里含 welfare/v5 的导出函数(COIN exports 行，供 v3.1 调 H5 自身模块)；广告/视频等带 dayTimes 的任务统一循环 complete 直到 target(上限15次/任务)
 // v2.8  广告任务(quark_motivational_video)按 dayTimes.progress<target 自动循环 complete(上限12次/任务)；只有 curTask.state===1 的才进领奖队列(之前把已领/可重复领的都塞进去，导致领奖把广告任务打回未完成)；DRAWGIFT 改调 H5 模块 7802.Ue(kps,TOMORROW_GIFT)；自动跳回农场只限 m.quark.cn/quark.cn 等主域，不再抢用户正在看的福利中心页；localStorage 单实例锁防多 WebView 并发跑两套
 // v2.7  不再自己拼签名：通过页面 webpackChunk runtime 拿到 H5 的 require，调用 H5 自己的 7547(sign.A)/7417(Ve取ut)/5228(http.A.post) 发 triggerSignIn / triggerTask（URL参数uc_param_str+fve与H5一致），失败时才回退自签
 // v2.6  原生pump跳过about:blank空WebView(降噪)；visit回农场用 window.name 跨域携带回跳时间(修外链任务页回不来)；签到失败时自动点击H5页面“签到”按钮走H5原生流程并嗅探其请求
@@ -278,7 +278,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.45';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.46';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -522,7 +522,7 @@ static NSString *QKInjectJS(void) {
     @"else if(t.state===0){if(t.event!=='store'&&!(A.skipIds&&A.skipIds[t.id])){if(/progressive/i.test(String(t.event||''))||(t.dayTimes&&t.dayTimes.target>=100)){A._late=(A._late||[]);A._late.push(t);}else{todo.push(t);}}}}if(A._late&&A._late.length){todo=todo.concat(A._late);A._late=[];}\n"
     @"var ss=[];for(var k in st){ss.push(k+':'+st[k]);}\n"
     @"P('TASKS n='+vs.length+' states='+ss.join(',')+' todo='+todo.length+' claim='+claim.length+' round='+(A.cycle||0)+' skipped='+((A.skipped&&A.skipped.length)||0));\n"
-    @"if(todo.length===0&&claim.length===0){P('TASKS no more todo/claim, skipped='+JSON.stringify((A.skipped||[]).map(function(x){return x.n;})).slice(0,180));}\n"
+    @"if(todo.length===0&&claim.length===0){P('TASKS no more todo/claim, skipped='+JSON.stringify((A.skipped||[]).map(function(x){return x.n;})).slice(0,180));var un=[];for(var ui2=0;ui2<vs.length;ui2++){var tv=vs[ui2];if(tv.state!==2&&tv.state!==1){un.push(tv.id+':'+String(tv.name||'').slice(0,16)+':s'+tv.state+':'+String(tv.event||'').slice(0,18)+':'+(tv.progress||0)+'/'+(tv.target||0));}}P('TASKS unfinished :: '+un.slice(0,20).join(' | '));}\n"
     @"A.allTasks=vs;A.uiTasks=ui;\n"
     @"for(var q=0;q<todo.length&&q<40;q++){P('T0['+q+'] id='+todo[q].id+' ev='+todo[q].event+' '+String(todo[q].name||'').slice(0,18)+' p='+todo[q].progress+'/'+todo[q].target);}\n"
     @"for(var q2=0;q2<claim.length;q2++){setClaimable(claim[q2]);}\n"
@@ -549,11 +549,11 @@ static NSString *QKInjectJS(void) {
     @"if(cur&&cur.dayTimes&&cur.dayTimes.target>0){var last=A.adProg[t.id]||0;var pr=cur.dayTimes.progress||0;A.adCnt[t.id]=(A.adCnt[t.id]||0)+1;A.adActive=/video|ad_|browse|reward/i.test(String(t.event||''))||/广告|视频/.test(String(t.name||''));var _isP=/progressive/i.test(String(t.event||''));A.progTry=A.progTry||{};var _cap=_isP?8:60;if(pr>last&&pr<cur.dayTimes.target&&Number(cur.state)!==2&&A.adCnt[t.id]<_cap){A.adProg[t.id]=pr;A.todo.push(t);P('AD repeat id='+t.id+' '+String(t.name||'').slice(0,12)+' '+pr+'/'+cur.dayTimes.target+' (queued)');}else if(Number(cur.state)===2&&pr<cur.dayTimes.target){A.adProg[t.id]=pr;P('AD done-today id='+t.id+' '+String(t.name||'').slice(0,12)+' state=2(今日已领) '+pr+'/'+cur.dayTimes.target);}else{A.adProg[t.id]=pr;if(_isP&&pr<cur.dayTimes.target){A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'长期累计任务 '+pr+'/'+cur.dayTimes.target+' 本轮试 '+_cap+' 次后跳过'});P('AD skip-long id='+t.id+' '+pr+'/'+cur.dayTimes.target+' (长期任务,本轮跳过)');}else{P('AD stop id='+t.id+' pr='+pr+'/'+cur.dayTimes.target+' cnt='+(A.adCnt[t.id]||0));}}}}\n"
     @"else if(res.code.indexOf('SIGN')>=0&&A.signVar<3){A.signVar++;lsSet('ucaf_utvar',String(A.signVar));P('SIGN_INVALID -> switch ut variant '+A.signVar+' (retry same task)');}\n"
     @"else{A.compFail++;A.tCur++;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:res.code});P('COMPLETE fail id='+t.id+' '+String(t.name||'').slice(0,14)+' code='+res.code+' '+short(res.raw));}});}\n"
-    @"function doAward(){if(A.cCur>=A.claim.length){P('AWARD finished ok='+A.claimOk+' fail='+A.claimFail+' waterRound='+(A.cycle||0)+' taskRound='+(A.rounds||0));var g2=(A.farmGain||0);var lg=A.lastGain||0;var work=(A.compOk||0)+(A.claimOk||0);if((A.cycle||0)<12&&g2>lg){A.lastGain=g2;A.cycle=(A.cycle||0)+1;A.waterTarget=(A.waterTarget||2)+1;A.waterThisRound=0;P('AWARD got fert +'+(g2-lg)+' total='+g2+' -> next water batch target='+A.waterTarget+' round='+A.cycle);nextPhase('home');return;}if((A.rounds||0)<12&&work>(A.lastWork||0)){A.lastWork=work;A.rounds=(A.rounds||0)+1;P('AWARD refresh tasklist round='+A.rounds+' (no new fert)');nextPhase('tasklist');return;}try{lsSet('ucaf_fertdone_'+todayStr(),'1');}catch(e){}P('AWARD stop loop: no more fert to claim');nextPhase('drawgift');return;}\n"
+    @"function doAward(){if(A.cCur>=A.claim.length){P('AWARD finished ok='+A.claimOk+' fail='+A.claimFail+' waterRound='+(A.cycle||0)+' taskRound='+(A.rounds||0));var g2=(A.farmGain||0);var lg=A.lastGain||0;var work=(A.compOk||0)+(A.claimOk||0);if((A.cycle||0)<12&&g2>lg){A.lastGain=g2;A.cycle=(A.cycle||0)+1;A.waterTarget=(A.waterTarget||2)+1;A.waterThisRound=0;P('AWARD got fert +'+(g2-lg)+' total='+g2+' -> next water batch target='+A.waterTarget+' round='+A.cycle);nextPhase('home');return;}if((A.rounds||0)<12&&work>(A.lastWork||0)){A.lastWork=work;A.rounds=(A.rounds||0)+1;P('AWARD refresh tasklist round='+A.rounds+' (no new fert)');nextPhase('tasklist');return;}if((A.left||0)>0&&(A.waterAll||0)<30&&(A.cycle||0)<12){A.cycle=(A.cycle||0)+1;A.waterTarget=(A.waterTarget||2)+1;if(A.waterTarget>8){A.waterTarget=8;}A.waterThisRound=0;P('AWARD no-claim but continue water: target='+A.waterTarget+' total='+A.waterAll+'/30 left='+A.left+' round='+A.cycle);nextPhase('home');return;}try{lsSet('ucaf_fertdone_'+todayStr(),'1');}catch(e){}P('AWARD stop loop: no more fert to claim (waterAll='+A.waterAll+' left='+A.left+')');nextPhase('drawgift');return;}\n"
     @"if(Date.now()-A.last<1800+Math.random()*1500){return;}\n"
     @"var t=A.claim[A.cCur];A.last=Date.now();A.busy=1;A.busyAt=Date.now();\n"
     @"trig(t,'award').then(function(res){A.busy=0;var j=res.j;\n"
-    @"if(res.ok){A.claimOk++;A.cCur++;A.claimed=A.claimed||{};A.claimed[t.id]=1;A.claimedAt=A.claimedAt||{};A.claimedAt[t.id]=Date.now();var pz='';try{var pl=(j&&j.data&&j.data.prizes)||[];for(var pi=0;pi<pl.length;pi++){var ri=pl[pi]&&pl[pi].rewardItem;if(ri&&ri.amount){A.farmGain=(A.farmGain||0)+ri.amount;}}pz=JSON.stringify(pl).slice(0,140);}catch(e){}P('AWARD ok id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes='+pz);}\n"
+    @"if(res.ok){A.cCur++;var pz='';var pl=[];try{pl=(j&&j.data&&j.data.prizes)||[];for(var pi=0;pi<pl.length;pi++){var ri=pl[pi]&&pl[pi].rewardItem;if(ri&&ri.amount){A.farmGain=(A.farmGain||0)+ri.amount;}}pz=JSON.stringify(pl).slice(0,140);}catch(e){}if(pl.length){A.claimOk++;A.claimed=A.claimed||{};A.claimed[t.id]=1;P('AWARD ok id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes='+pz);}else{A.claimEmpty=(A.claimEmpty||0)+1;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award empty'});P('AWARD empty id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes=[] -> skip');}}\n"
     @"else if(res.code.indexOf('SIGN')>=0&&A.signVar<3){A.signVar++;lsSet('ucaf_utvar',String(A.signVar));P('SIGN_INVALID(award) -> switch ut variant '+A.signVar);}\n"
     @"else{A.claimFail++;A.cCur++;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award '+res.code});P('AWARD fail id='+t.id+' '+String(t.name||'').slice(0,14)+' code='+res.code+' '+short(res.raw));}});}\n"
     @"function doDrawGift(){A.busy=1;A.busyAt=Date.now();var tt='TOMORROW_GIFT';\n"
@@ -584,7 +584,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafUI=function(){try{\n"
     @"if(isCoin()){\n"
     @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'[关]':'[开]');\n"
-    @"var cs='夸克金币 v3.45 '+en+'\\n';\n"
+    @"var cs='夸克金币 v3.46 '+en+'\\n';\n"
     @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
     @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
     @"if(C.boot){cs+='开始: '+new Date(C.start).toTimeString().slice(0,8)+'\\n';}\n"
@@ -602,7 +602,7 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"if(!isFarm()){return '';}\n"
     @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
-    @"var s='UC农场 v3.45 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
+    @"var s='UC农场 v3.46 '+(window.__qkafEnabled===0?'[关]':'[开]')+'\\n';\n"
     @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
     @"s+='已用时间: '+fmtDur(Date.now()-(A.t0||Date.now()))+'  当前阶段耗时: '+fmtDur(Date.now()-(A.phaseAt||Date.now()))+'\\n';\n"
     @"s+='剩余施肥次数: '+(A.left<0?'-':A.left)+'  肥料: '+(A.happy<0?'-':A.happy)+'\\n';\n"
@@ -635,7 +635,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}P('UCAutoFarm v3.45 JS installed');\n"
+    @"try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}P('UCAutoFarm v3.46 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -703,7 +703,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.45 loaded | enabled=%d ===", qkafEnabled]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.46 loaded | enabled=%d ===", qkafEnabled]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
