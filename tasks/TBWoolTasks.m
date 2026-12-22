@@ -191,10 +191,15 @@ static void TBWGPumpOnce(BOOL manual);
 @interface TBWGFloatView : UIView
 @property (nonatomic, strong) UIView *collapsed;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIView *panelWrap;      // 独立加到 window，非标题栏子视图
 @property (nonatomic, strong) UIScrollView *panel;
 @property (nonatomic, strong) UILabel *detailLabel;
 @property (nonatomic, assign) BOOL expanded;
 @property (nonatomic, assign) CGPoint dragStart;
+- (void)buildPanel;
+- (UIView *)panelHost;
+- (void)positionPanel;
+- (void)onPanelPan:(UIPanGestureRecognizer *)g;
 @end
 
 static TBWGWindow *tbwgWindow = nil;
@@ -210,7 +215,6 @@ static void TBWGRefreshConfig(void);
     self.backgroundColor = [UIColor clearColor];
     self.clipsToBounds = NO;
     [self buildCollapsed];
-    [self buildPanel];
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
     [self.collapsed addGestureRecognizer:pan];
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap)];
@@ -234,15 +238,44 @@ static void TBWGRefreshConfig(void);
   [self addSubview:self.collapsed];
   self.frame = CGRectMake(self.frame.origin.x, self.frame.origin.y, w, h);
 }
+/* 面板容器挂在 window 的 rootView 上，标题栏只有 204x34，绝不能把 290x430 的面板塞进去 */
+- (UIView *)panelHost {
+  UIWindow *win = tbwgWindow ?: [UIApplication sharedApplication].keyWindow;
+  return win.rootViewController.view ?: win;
+}
+- (void)positionPanel {
+  if (!self.panelWrap) return;
+  UIView *host = [self panelHost];
+  CGRect base = [self convertRect:self.bounds toView:host];
+  CGSize sz = self.panelWrap.frame.size;
+  CGFloat x = base.origin.x + base.size.width - sz.width;
+  x = MAX(6, MIN(host.bounds.size.width - sz.width - 6, x));
+  CGFloat y = CGRectGetMaxY(base) + 6;
+  y = MAX(6, MIN(host.bounds.size.height - sz.height - 6, y));
+  self.panelWrap.frame = CGRectMake(x, y, sz.width, sz.height);
+}
 - (void)buildPanel {
   CGFloat w = 290, h = 430;
-  self.panel = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 40, w, h)];
-  self.panel.hidden = YES;
-  self.panel.backgroundColor = [[UIColor colorWithRed:0.10 green:0.12 blue:0.16 alpha:1.0] colorWithAlphaComponent:0.96];
-  self.panel.layer.cornerRadius = 14;
-  self.panel.layer.borderWidth = 1;
-  self.panel.layer.borderColor = [UIColor colorWithRed:0.30 green:0.72 blue:0.52 alpha:0.7].CGColor;
-  [self addSubview:self.panel];
+  UIView *host = [self panelHost];
+  self.panelWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, h)];
+  self.panelWrap.hidden = YES;
+  self.panelWrap.backgroundColor = [[UIColor colorWithRed:0.10 green:0.12 blue:0.16 alpha:1.0] colorWithAlphaComponent:0.96];
+  self.panelWrap.layer.cornerRadius = 14;
+  self.panelWrap.layer.borderWidth = 1;
+  self.panelWrap.layer.borderColor = [UIColor colorWithRed:0.30 green:0.72 blue:0.52 alpha:0.7].CGColor;
+  self.panelWrap.clipsToBounds = YES;
+  UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 26)];
+  handle.backgroundColor = [UIColor clearColor];
+  UILabel *grip = [[UILabel alloc] initWithFrame:CGRectMake(0, 2, w, 20)];
+  grip.text = @"≡  拖动此处移动";
+  grip.textAlignment = NSTextAlignmentCenter;
+  grip.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
+  grip.font = [UIFont systemFontOfSize:10];
+  [handle addSubview:grip];
+  UIPanGestureRecognizer *ppan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPanelPan:)];
+  [handle addGestureRecognizer:ppan];
+  self.panel = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 26, w, h - 26)];
+  self.panel.backgroundColor = [UIColor clearColor];
 
   CGFloat y = 12;
   UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 24)];
@@ -318,6 +351,10 @@ static void TBWGRefreshConfig(void);
   }
   y += 84;
   self.panel.contentSize = CGSizeMake(w, y + 10);
+  [self.panelWrap addSubview:self.panel];
+  [self.panelWrap addSubview:handle];
+  [host addSubview:self.panelWrap];
+  [self positionPanel];
 }
 - (void)refresh {
   self.statusLabel.text = [TBWGStore statusText];
@@ -345,18 +382,34 @@ static void TBWGRefreshConfig(void);
 }
 - (void)onTap {
   self.expanded = !self.expanded;
-  self.panel.hidden = !self.expanded;
+  if (self.expanded) [self positionPanel];
+  self.panelWrap.hidden = !self.expanded;
   [self refresh];
 }
 - (void)onPan:(UIPanGestureRecognizer *)g {
-  if (self.expanded) return;
+  /* 展开状态同样允许拖动，否则悬浮窗等于被钉死 */
   CGPoint p = [g translationInView:self.superview];
   CGPoint c = self.center;
   c.x += p.x; c.y += p.y;
   c.x = MAX(90, MIN([UIScreen mainScreen].bounds.size.width - 90, c.x));
   c.y = MAX(40, MIN([UIScreen mainScreen].bounds.size.height - 40, c.y));
   self.center = c;
+  if (self.panelWrap && !self.panelWrap.hidden) {
+    CGPoint wc = self.panelWrap.center;
+    wc.x += p.x; wc.y += p.y;
+    self.panelWrap.center = wc;
+  }
   [g setTranslation:CGPointMake(0, 0) inView:self.superview];
+}
+- (void)onPanelPan:(UIPanGestureRecognizer *)g {
+  CGPoint p = [g translationInView:g.view.superview];
+  CGPoint wc = self.panelWrap.center;
+  wc.x += p.x; wc.y += p.y;
+  self.panelWrap.center = wc;
+  CGPoint c = self.center;
+  c.x += p.x; c.y += p.y;
+  self.center = c;
+  [g setTranslation:CGPointMake(0, 0) inView:g.view.superview];
 }
 - (void)onSwitch:(UISwitch *)sw {
   NSString *key = objc_getAssociatedObject(sw, "tbwg_key");
@@ -397,7 +450,7 @@ static void TBWGRefreshConfig(void);
     [TBWGStore clearLog];
   } else if (b.tag == 703) {
     self.expanded = NO;
-    self.panel.hidden = YES;
+    self.panelWrap.hidden = YES;
   }
 }
 @end
@@ -431,6 +484,7 @@ static void TBWGEnsureWindow(void) {
   tbwgWindow.rootViewController = vc;
   tbwgFloat = [[TBWGFloatView alloc] initWithFrame:CGRectMake(b.size.width - 214, 140, 204, 34)];
   [vc.view addSubview:tbwgFloat];
+  [tbwgFloat buildPanel];   /* 加入视图层级后才能正确换算面板坐标 */
   tbwgWindow.hidden = NO;
   [TBWGStore log:[NSString stringWithFormat:@"%@ loaded | enabled=%d", TBWG_VER, [TBWGStore flag:@"enabled" def:NO]]];
   [TBWGStore log:@"hooks installed (WKWebView swizzle + 2s pump + float UI)"];
@@ -490,7 +544,12 @@ static void TBWGPumpOnce(BOOL manual) {
         if (err || ![ret respondsToSelector:@selector(boolValue)] || ![ret boolValue]) {
           @try { [w evaluateJavaScript:TBWT_JS completionHandler:^(id r2, NSError *e2) {
             if (e2) {
-              [TBWGStore log:[NSString stringWithFormat:@"inject err %@", e2]];
+              NSString *em = e2.localizedDescription ?: @"";
+              /* WKWebView已失效 = 页面销毁时的正常现象，忽略不刷屏 */
+              if ([em rangeOfString:@"失效"].location == NSNotFound &&
+                  [em rangeOfString:@"dealloc"].location == NSNotFound) {
+                [TBWGStore log:[NSString stringWithFormat:@"inject err %@", em]];
+              }
             } else {
               TBWGRefreshConfig();
               if (manual) {
