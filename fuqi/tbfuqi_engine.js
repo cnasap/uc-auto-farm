@@ -18,6 +18,9 @@
   var CFG = {
     enabled: 0,        // 总开关，默认关（需要抢才开）
     t5: 1, t10: 1, t100: 1, // 各档独立开关（仅5/10/100，1/2元手动可抢不参与）
+    capture: 0,        // 票据回传开关（默认关），捕获兑换请求URL回传青龙
+    qlHost: 'http://192.168.3.100:5700', // 青龙地址（局域网）
+    qlClient: '7CZaohD83wR-', qlSecret: 'FRZmLVh_iJJF_DSdczEZW0fM',
     gap: 8,            // 最小点击间隔（秒）
     dailyCapPerTier: 1 // 每档每天上限（用户要求：每账号每档每天只抢一次）
   };
@@ -85,8 +88,41 @@
     return '';
   }
 
+  /* ===== 票据回传：捕获兑换请求完整URL，POST 青龙 env（默认关）===== */
+  var lastCapture = 0;
+  function captureTicket(url) {
+    if (!CFG.capture || !url) return;
+    var u = String(url);
+    if (!/securitySet|benefit\.redeem|farm\.reward\.exchange|commonapi/i.test(u)) return;
+    if (Date.now() - lastCapture < 3000) return;  // 防重复
+    lastCapture = Date.now();
+    var snap = {
+      account: '', scene: /securitySet|commonapi|farm/i.test(u) ? 'sunfarm' : 'fuqi',
+      url: u, ua: navigator.userAgent, referer: String(document.location.href || ''),
+      cookie: document.cookie || '', ts: Math.floor(Date.now() / 1000)
+    };
+    var payload = {name: 'TBWG_TICKET_SNAPSHOT', value: JSON.stringify(snap), remarks: 'plugin-ticket'};
+    try {
+      fetch(CFG.qlHost + '/open/auth/token?client_id=' + CFG.qlClient + '&client_secret=' + CFG.qlSecret,
+            {method: 'GET'})
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          var tok = j && j.data && j.data.token;
+          if (!tok) return;
+          return fetch(CFG.qlHost + '/open/envs', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok},
+            body: JSON.stringify(payload)
+          });
+        })
+        .then(function () { log('TICKET captured -> ' + snap.scene + ' ' + u.slice(0, 70)); })
+        .catch(function (e) { log('TICKET post err ' + String(e).slice(0, 60)); });
+    } catch (e) {}
+  }
+
   /* 只读响应观察：只看状态/业务字段，识别 DRAW_WIN 与风控 */
   function observe(text, url) {
+    captureTicket(url);
     if (!text || text.length > 200000) return;
     var obj = null;
     try { obj = JSON.parse(text); } catch (e) {}

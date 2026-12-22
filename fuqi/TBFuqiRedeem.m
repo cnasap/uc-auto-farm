@@ -73,6 +73,7 @@
 + (NSDictionary *)config {
   return @{
     @"enabled": @([self flag:@"enabled" def:NO]),
+    @"capture": @([self flag:@"capture" def:NO]),
     @"gap":     @([self num:@"gap" def:8]),
     @"t5":   @([self flag:@"t5" def:YES]),
     @"t10":  @([self flag:@"t10" def:YES]),
@@ -188,13 +189,14 @@ static void TBDidMove(id self, SEL _cmd) {
 }
 - (void)buildPanel {
   CGFloat w = 190;
-  UIView *p = [[UIView alloc] initWithFrame:CGRectMake(self.frame.size.width - w, self.frame.size.height + 4, w, 176)];
+  UIView *p = [[UIView alloc] initWithFrame:CGRectMake(self.frame.size.width - w, self.frame.size.height + 4, w, 208)];
   p.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.82];
   p.layer.cornerRadius = 10;
   p.layer.borderWidth = 0.5;
   p.layer.borderColor = [UIColor whiteColor].CGColor;
   NSArray *items = @[
     @{@"key": @"enabled", @"label": @"总开关（抢兑启停）"},
+    @{@"key": @"capture", @"label": @"票据回传(阳光/农场)"},
     @{@"key": @"t100", @"label": @"100 元档"},
     @{@"key": @"t10",  @"label": @"10 元档"},
     @{@"key": @"t5",   @"label": @"5 元档"},
