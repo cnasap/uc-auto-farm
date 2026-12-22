@@ -1,12 +1,12 @@
 {
   "name": "TBWoolGuard 保号策略",
-  "version": "1.0",
+  "version": "1.2",
   "principle": "保号优先：宁可少领/不领，绝不对抗风控；命中即停，不重试不补刷",
   "layers": {
     "L1_shadow_throttle": {
       "phenomenon": "施肥只涨0.01进度、喂鸡无奖励、领奖成功但收益为0",
       "meaning": "账号被降权，服务端压低收益系数，不弹窗但继续收集行为特征",
-      "signals": ["THROTTLE_0_01", "0.01 + 进度/施肥上下文", "REWARD_EMPTY", "未获得饲料"],
+      "signals": ["THROTTLE_0_01", "0.01 + 进度/施肥上下文", "REWARD_EMPTY", "未获得饲料", "ZERO_GAIN_STREAK(连续2次点击饲料增量恒为0)"],
       "action": "立即停该场景，场景黑名单7天，不重复施肥凑进度",
       "cooldown_sec": 604800,
       "global_cooldown_sec": 0
@@ -15,9 +15,10 @@
       "phenomenon": "进福气/天猫养鸡等页面无任务列表、按钮灰置、提示暂不支持",
       "meaning": "场景级下发过滤，账号被排除在该活动白名单外，非CK失效",
       "signals": ["EMPTY_TASK_LIST", "PLATFORM_FILTER_NOT_HIT", "INVISIBLE", "rule_not_match", "InsecureAttemptFound", "操作频繁", "今日已达上限"],
-      "action": "场景黑名单7天 + 全局静默30分钟，停止一切空轮询探测",
+      "action": "场景黑名单7天 + 全局静默30分钟，停止一切空轮询探测；同日L2>=2次或显式风控升级为24h整天冷却",
       "cooldown_sec": 604800,
-      "global_cooldown_sec": 1800
+      "global_cooldown_sec": 1800,
+      "escalate_day_long": "同日L2>=2 或 显式风控命中 -> 86400s"
     },
     "L3_account_punish": {
       "phenomenon": "任何页面弹功能限制弹窗，无法完成任何任务或点击商品",
@@ -39,7 +40,9 @@
     "foreground_only": true,
     "default_enabled": false,
     "default_on_switches": ["sign", "feed"],
-    "permanently_excluded": ["福气抢兑", "CZJ话费券", "抢兑秒杀", "抽奖", "支付/下单", "借贷", "邀请/助力/拉人", "设备指纹伪造", "签名重放"]
+    "permanently_excluded": ["福气抢兑", "CZJ话费券", "抢兑秒杀", "抽奖", "支付/下单", "借贷", "邀请/助力/拉人", "设备指纹伪造", "签名重放"],
+    "server_quota": "解析 canDoTaskTimesLimit/rightsTimesLimit 动态压低每日上限；返回0即整日冷却",
+    "watchdog": "注入后2分钟起连续3分钟无有效响应则停摆，不反复注入，需手动触发恢复"
   },
   "recovery": [
     "L3 静默 24-72h，期间所有脚本与插件对该账号 0 请求",

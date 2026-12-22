@@ -36,6 +36,7 @@ jobs:
             -framework Foundation \
             -framework UIKit \
             -framework WebKit \
+            -framework CoreGraphics \
             -o TBWoolGuard.dylib \
             TBWoolGuard.m 2> /tmp/tbwg_clang.err; then
             echo "::error::$(head -c 2500 /tmp/tbwg_clang.err | tr '\n' ' ')"

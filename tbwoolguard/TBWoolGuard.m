@@ -15,7 +15,7 @@
 #import "TBWoolGuard_JS.h"
 
 #define TBWG_PRE @"tbwg_"
-#define TBWG_VER @"TBWoolGuard v1.1 (iOS14.4)"
+#define TBWG_VER @"TBWoolGuard v1.2 (iOS14.4)"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
@@ -139,6 +139,12 @@ static void TBWGPumpOnce(BOOL manual);
   if ([lv isKindOfClass:[NSNumber class]]) [self setNum:@"riskLevel" val:[lv integerValue]];
   NSNumber *pl = d[@"punishLock"];
   if ([pl isKindOfClass:[NSNumber class]]) [self setFlag:@"punishLock" val:[pl boolValue]];
+  NSNumber *sq = d[@"serverQuota"];
+  if ([sq isKindOfClass:[NSNumber class]]) [self setNum:@"serverQuota" val:[sq integerValue]];
+  NSNumber *wd = d[@"watchdog"];
+  if ([wd isKindOfClass:[NSNumber class]] && [wd boolValue]) {
+    [self log:@"WATCHDOG stop: inject paused, use manual trigger to resume"];
+  }
   NSDictionary *ban = d[@"sceneBan"];
   if ([ban isKindOfClass:[NSDictionary class]]) [[self defs] setObject:ban forKey:[self k:@"sceneBan"]];
   NSString *cr = d[@"coolReason"];
@@ -159,10 +165,12 @@ static void TBWGPumpOnce(BOOL manual);
   NSInteger left = cool > (NSInteger)[[NSDate date] timeIntervalSince1970]
       ? (cool - (NSInteger)[[NSDate date] timeIntervalSince1970]) / 60 : 0;
   BOOL lock = [self flag:@"punishLock" def:NO];
-  return [NSString stringWithFormat:@"%@ EN=%d %ld/%ld 饲料+%ld L%ld/%ld/%ld 冷却%ldm%@",
+  NSInteger sq = [self num:@"serverQuota" def:-1];
+  if (sq >= 0) cap = MIN(cap, sq);
+  return [NSString stringWithFormat:@"%@ EN=%d %ld/%ld%@ 饲料+%ld L%ld/%ld/%ld 冷却%ldm%@",
           lock ? @"LOCK" : @"OK", [self flag:@"enabled" def:NO],
-          (long)attempt, (long)cap, (long)feed, (long)l1, (long)l2, (long)l3,
-          (long)left, lock ? @" 需人工解锁" : @""];
+          (long)attempt, (long)cap, sq >= 0 ? @"(服务端额度)" : @"", (long)feed,
+          (long)l1, (long)l2, (long)l3, (long)left, lock ? @" 需人工解锁" : @""];
 }
 @end
 
@@ -348,7 +356,7 @@ static void TBWGRefreshConfig(void);
   c.x = MAX(90, MIN([UIScreen mainScreen].bounds.size.width - 90, c.x));
   c.y = MAX(40, MIN([UIScreen mainScreen].bounds.size.height - 40, c.y));
   self.center = c;
-  [g setTranslation:CGPointZero inView:self.superview];
+  [g setTranslation:CGPointMake(0, 0) inView:self.superview];
 }
 - (void)onSwitch:(UISwitch *)sw {
   NSString *key = objc_getAssociatedObject(sw, "tbwg_key");

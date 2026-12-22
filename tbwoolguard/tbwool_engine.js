@@ -26,7 +26,8 @@
 
   var STATS = {
     date: '', attempt: 0, success: 0, fail: 0, skip: 0, risk: 0,
-    l1: 0, l2: 0, l3: 0, feedToday: 0, feedTotal: 0, byType: {}
+    l1: 0, l2: 0, l3: 0, feedToday: 0, feedTotal: 0, byType: {},
+    zeroGain: 0, l2Explicit: 0
   };
   var L3_SIGNALS = ['SESSION_EXPIRED', 'SESSION_EXOIRED', 'TOKEN_ILLEGAL', 'FAIL_SYS_TOKEN',
     'FAIL_SYS_USER_VALIDATE', 'USER_VALIDATE', 'RGV587', 'RV587', 'ILLEGAL_ACCESS',
@@ -47,8 +48,11 @@
   var COOL_LEVEL = 0;
   var PUNISH_LOCK = 0;   // L3 后需用户手动解除，不自动恢复
   var SCENE_BAN = {};    // sceneKey -> 到期秒
+  var SERVER_QUOTA = -1; // 服务端下发今日剩余额度（canDoTaskTimesLimit / rightsTimesLimit）
+  var WATCHDOG_STOP = 0; // 注入后长时间无有效响应则停摆，不反复注入
   var LOG = [];
   var lastAct = 0;
+  var lastRespAt = 0;
   var booted = Date.now();
   var lastDomCheck = 0;
   var seenToday = {};
@@ -76,6 +80,8 @@
       STATS.attempt = 0; STATS.success = 0; STATS.fail = 0;
       STATS.skip = 0; STATS.risk = 0; STATS.l1 = 0; STATS.l2 = 0; STATS.l3 = 0;
       STATS.feedToday = 0; STATS.byType = {};
+      STATS.zeroGain = 0; STATS.l2Explicit = 0;
+      SERVER_QUOTA = -1; WATCHDOG_STOP = 0;
       seenToday = {};
       /* L3 处罚锁与场景黑名单跨日保留，不因换日自动解锁 */
       if (COOL_UNTIL < now() && !PUNISH_LOCK) { COOL_REASON = ''; COOL_LEVEL = 0; }
@@ -84,21 +90,40 @@
   }
   function rand(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
   function typeCount(t) { return STATS.byType[t] || 0; }
+  /* 服务端下发额度优先于本地上限，绝不超量试探 */
+  function capNow() {
+    return SERVER_QUOTA >= 0 ? Math.min(CFG.dailyCap, SERVER_QUOTA) : CFG.dailyCap;
+  }
+  function parseQuota(text) {
+    var m = String(text || '').match(/(?:canDoTaskTimesLimit|rightsTimesLimit)\s*["'=:\s]+\s*(\d{1,4})/i);
+    if (!m) return;
+    var q = parseInt(m[1], 10);
+    if (isNaN(q)) return;
+    SERVER_QUOTA = SERVER_QUOTA < 0 ? q : Math.min(SERVER_QUOTA, q);
+    log('SERVER_QUOTA=' + SERVER_QUOTA + ' cap=' + capNow());
+    if (q === 0) onRisk(2, 'SERVER_QUOTA_ZERO', true, true);
+  }
 
-  function onRisk(level, reason) {
-    var dur = level === 3 ? 24 * 3600 * 1000 : level === 2 ? 30 * 60 * 1000 : 0;
+  function onRisk(level, reason, explicit, dayLong) {
+    var dur = level === 3 || dayLong ? 24 * 3600 * 1000 : level === 2 ? 30 * 60 * 1000 : 0;
     var sk = sceneKey();
     STATS.risk++;
     if (level === 3) { STATS.l3++; PUNISH_LOCK = 1; }
-    else if (level === 2) { STATS.l2++; SCENE_BAN[sk] = sec() + 7 * 24 * 3600; }
-    else STATS.l1++;
+    else if (level === 2) {
+      STATS.l2++;
+      if (explicit) STATS.l2Explicit++;
+      SCENE_BAN[sk] = sec() + 7 * 24 * 3600;
+      /* 同日 L2 命中>=2 次（或显式风控）升级为整天冷却，避免反复试探 */
+      if (STATS.l2 >= 2 || STATS.l2Explicit >= 1) { dur = 24 * 3600 * 1000; dayLong = true; }
+    } else STATS.l1++;
     if (level >= 2) {
       COOL_UNTIL = now() + dur;
       COOL_REASON = reason;
       COOL_LEVEL = level;
     }
     LOG.push('TBWG_RISK|L' + level + '|' + reason + '|' + sk);
-    log('RISK L' + level + ' ' + reason + (level === 1 ? ' scene-ban 7d: ' + sk : ' cooldown ' + (dur / 60000) + 'min'));
+    log('RISK L' + level + (explicit ? '(explicit)' : '(implicit)') + ' ' + reason +
+        (level === 1 ? ' scene-ban 7d: ' + sk : ' cooldown ' + (dur / 60000) + 'min'));
     pendingClick = null;
   }
 
@@ -120,14 +145,20 @@
 
   function observe(text, url) {
     if (!text || text.length > 200000) return;
+    lastRespAt = now();
+    parseQuota(text);
     var obj = null;
     try { obj = JSON.parse(text); } catch (e) {}
     /* 只判定状态/业务字段，不把任务标题等静态文案当风控 */
     var sig = obj ? [pickField(obj, ['ret', 'errorCode', 'errorMsg', 'msg', 'code', 'status', 'resultStatus'])]
                   : [text.slice(0, 600)];
     var joined = sig.join(' ');
-    var hit = scanSignals(joined, 3) || scanSignals(joined, 2);
-    if (hit) { onRisk(hit === scanSignals(joined, 3) ? 3 : 2, hit); return; }
+    var hit3 = scanSignals(joined, 3);
+    var hit2 = scanSignals(joined, 2);
+    if (hit3 || hit2) {
+      onRisk(hit3 ? 3 : 2, hit3 || hit2, true, false);
+      return;
+    }
 
     /* 空任务列表 = 场景级黑（L2），不做空轮询探测 */
     if (obj && typeof obj === 'object') {
@@ -158,15 +189,21 @@
       var v = parseInt(m[1], 10);
       if (v > 0 && v <= 100000) gained += v;
     }
-    if (pendingClick) {
+    var hadClick = !!pendingClick;
+    if (hadClick) {
       STATS.success++;
       pendingClick = null;
       log('RESP OK ' + String(url || '').slice(0, 80) + ' feed+=' + gained);
     }
     if (gained > 0) {
+      STATS.zeroGain = 0;
       STATS.feedToday += gained;
       STATS.feedTotal += gained;
       log('FEED +' + gained + ' today=' + STATS.feedToday);
+    } else if (hadClick && /feed|fertilizer|reward|饲料|施肥|奖励/i.test(String(url || ''))) {
+      /* 连续 2 次点击后饲料增量恒为 0 = L1 影子降权，停场景不补刷 */
+      STATS.zeroGain++;
+      if (STATS.zeroGain >= 2) { onRisk(1, 'ZERO_GAIN_STREAK', false, false); return; }
     }
   }
 
@@ -270,12 +307,24 @@
     }
     return out;
   }
+  function checkWatchdog() {
+    if (WATCHDOG_STOP) return true;
+    if (!CFG.enabled || STATS.attempt > 0) return false;
+    /* 注入后 2 分钟起、连续 3 分钟无任何有效响应：停摆，绝不反复注入 */
+    if (now() - booted > 120000 && lastRespAt && now() - lastRespAt > 180000) {
+      WATCHDOG_STOP = 1;
+      log('WATCHDOG stop: no valid response after inject');
+      return true;
+    }
+    return false;
+  }
   function runOne() {
     ensureDay();
-    if (!CFG.enabled || PUNISH_LOCK) return;
+    if (!CFG.enabled || PUNISH_LOCK || checkWatchdog()) return;
     if (COOL_UNTIL > now()) return;
     if (checkDomRisk()) return;
-    if (STATS.attempt >= CFG.dailyCap) { log('DAILY cap reached ' + CFG.dailyCap); return; }
+    var cap = capNow();
+    if (STATS.attempt >= cap) { log('DAILY cap reached ' + cap + (SERVER_QUOTA >= 0 ? ' (server quota)' : '')); return; }
     if (!goodPage()) { STATS.skip++; return; }
     var list = candidates();
     var picked = null;
@@ -289,7 +338,7 @@
     STATS.byType[picked.type] = typeCount(picked.type) + 1;
     STATS.attempt++;
     pendingClick = picked;
-    log('ACT ' + picked.type + ' "' + picked.txt + '" ' + STATS.attempt + '/' + CFG.dailyCap);
+    log('ACT ' + picked.type + ' "' + picked.txt + '" ' + STATS.attempt + '/' + cap);
     try { picked.el.click(); } catch (e) {
       STATS.fail++;
       pendingClick = null;
@@ -308,7 +357,7 @@
   function tick() {
     ensureDay();
     if (CFG.enabled && checkDomRisk()) return;
-    if (COOL_UNTIL > now() || PUNISH_LOCK) return;
+    if (COOL_UNTIL > now() || PUNISH_LOCK || WATCHDOG_STOP) return;
     if (now() - booted < 8000) return;
     var jitter = rand(0, 12);
     if (now() - lastAct < (CFG.interval + jitter) * 1000) return;
@@ -329,6 +378,7 @@
   };
   window.__tbwgManual = function () {
     ensureDay();
+    WATCHDOG_STOP = 0;
     if (PUNISH_LOCK) { log('MANUAL blocked by L3 punish lock'); return; }
     if (COOL_UNTIL > now()) { log('MANUAL blocked by cooldown'); return; }
     lastAct = 0;
@@ -336,17 +386,18 @@
   };
   window.__tbwgClearCooldown = function () {
     COOL_UNTIL = 0; COOL_REASON = ''; COOL_LEVEL = 0; PUNISH_LOCK = 0; SCENE_BAN = {};
+    SERVER_QUOTA = -1; WATCHDOG_STOP = 0; STATS.zeroGain = 0; STATS.l2Explicit = 0;
     log('COOLDOWN cleared manually (user confirmed)');
   };
   window.__tbwgUI = function () {
     ensureDay();
     var cool = COOL_UNTIL > now() ? Math.ceil((COOL_UNTIL - now()) / 60000) : 0;
     return 'EN=' + CFG.enabled +
-      ' act=' + STATS.attempt + '/' + CFG.dailyCap +
+      ' act=' + STATS.attempt + '/' + capNow() +
       ' ok=' + STATS.success +
       ' feed=+' + STATS.feedToday +
       ' L1/2/3=' + STATS.l1 + '/' + STATS.l2 + '/' + STATS.l3 +
-      ' cool=' + cool + 'm' + (PUNISH_LOCK ? ' LOCK' : '');
+      ' cool=' + cool + 'm' + (PUNISH_LOCK ? ' LOCK' : '') + (WATCHDOG_STOP ? ' WD' : '');
   };
   window.__tbwgDrain = function () {
     ensureDay();
@@ -357,12 +408,15 @@
         fail: STATS.fail, skip: STATS.skip, risk: STATS.risk,
         l1: STATS.l1, l2: STATS.l2, l3: STATS.l3,
         feedToday: STATS.feedToday, feedTotal: STATS.feedTotal,
-        byType: Object.assign({}, STATS.byType)
+        byType: Object.assign({}, STATS.byType),
+        zeroGain: STATS.zeroGain, l2Explicit: STATS.l2Explicit
       },
       coolUntil: Math.floor(COOL_UNTIL / 1000),
       coolReason: COOL_REASON,
       level: COOL_LEVEL,
       punishLock: PUNISH_LOCK,
+      serverQuota: SERVER_QUOTA,
+      watchdog: WATCHDOG_STOP,
       sceneBan: Object.assign({}, SCENE_BAN),
       ui: window.__tbwgUI()
     };
