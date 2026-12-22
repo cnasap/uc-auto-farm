@@ -162,6 +162,13 @@
     /* 只判定状态/业务字段，不把任务标题等静态文案当风控 */
     var sig = obj ? [pickField(obj, ['ret', 'errorCode', 'errorMsg', 'msg', 'code', 'status', 'resultStatus'])]
                   : [text.slice(0, 600)];
+    /* 福气 redeem 业务结果在 data.redeemResult 嵌套层，必须单独提取，否则 InsecureAttemptFound 漏判 */
+    if (obj && obj.data && typeof obj.data === 'object') {
+      var rr = obj.data.redeemResult;
+      if (rr && typeof rr === 'object') {
+        sig.push(pickField(rr, ['status', 'code', 'desc', 'errorCode', 'errorMsg']));
+      }
+    }
     var joined = sig.join(' ');
     if (/DRAW_WIN/.test(text)) {
       STATS.fuqiWin++;
