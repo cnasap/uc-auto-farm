@@ -262,7 +262,7 @@ static void TBFQInstall(void) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     UIWindow *win = [UIApplication sharedApplication].keyWindow;
     if (!win) return;
-    fqFloat = [[TBFQFloatView alloc] initWithFrame:CGRectMake(win.bounds.size.width - 132, 150, 124, 26)];
+    fqFloat = [[TBFQPanel alloc] initWithFrame:CGRectMake(win.bounds.size.width - 132, 150, 124, 26)];
     [win addSubview:fqFloat];
     [fqFloat refresh];
     [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(NSTimer *t) { [fqFloat refresh]; }];
