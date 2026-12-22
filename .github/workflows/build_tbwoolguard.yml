@@ -27,17 +27,21 @@ jobs:
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           echo "SDK=$SDK"
-          clang -dynamiclib \
+          if ! clang -dynamiclib \
             -target arm64-apple-ios14.4 \
             -isysroot "$SDK" \
             -fobjc-arc \
-            -fobjc-runtime=ios-14.0 \
+            -fobjc-runtime=ios-12.0 \
             -fno-objc-msgsend-selector-stubs \
             -framework Foundation \
             -framework UIKit \
             -framework WebKit \
             -o TBWoolGuard.dylib \
-            TBWoolGuard.m
+            TBWoolGuard.m 2> /tmp/tbwg_clang.err; then
+            echo "::error::$(head -c 2500 /tmp/tbwg_clang.err | tr '\n' ' ')"
+            cat /tmp/tbwg_clang.err
+            exit 1
+          fi
           file TBWoolGuard.dylib
           lipo -info TBWoolGuard.dylib
           ls -lh TBWoolGuard.dylib
