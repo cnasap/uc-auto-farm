@@ -61,7 +61,10 @@ static void TBWGPumpOnce(BOOL manual);
   [[self defs] synchronize];
 }
 + (NSString *)logPath {
-  return [NSTemporaryDirectory() stringByAppendingPathComponent:@"tbwool.log"];
+  /* 与 TBFuqiRedeem 一致写 Documents（可从文件App/Filza导出），不要用 tmp：tmp 不暴露且会被系统清理 */
+  NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+  NSString *dir = paths.count ? paths[0] : NSTemporaryDirectory();
+  return [dir stringByAppendingPathComponent:@"tbwool.log"];
 }
 + (void)log:(NSString *)line {
   static NSLock *lock = nil;
@@ -70,8 +73,8 @@ static void TBWGPumpOnce(BOOL manual);
   [lock lock];
   @try {
     NSDateFormatter *f = [[NSDateFormatter alloc] init];
-    [f setDateFormat:@"yyyy-MM-dd HH:mm:ss"];
-    NSString *s = [NSString stringWithFormat:@"%@ %@\n", [f stringFromDate:[NSDate date]], line];
+    [f setDateFormat:@"HH:mm:ss"];
+    NSString *s = [NSString stringWithFormat:@"[%@] %@\n", [f stringFromDate:[NSDate date]], line];
     NSString *p = [self logPath];
     NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:p];
     if (!fh) {
@@ -486,7 +489,7 @@ static void TBWGEnsureWindow(void) {
   [vc.view addSubview:tbwgFloat];
   [tbwgFloat buildPanel];   /* 加入视图层级后才能正确换算面板坐标 */
   tbwgWindow.hidden = NO;
-  [TBWGStore log:[NSString stringWithFormat:@"%@ loaded | enabled=%d", TBWG_VER, [TBWGStore flag:@"enabled" def:NO]]];
+  [TBWGStore log:[NSString stringWithFormat:@"%@ loaded | enabled=%d | log=%@", TBWG_VER, [TBWGStore flag:@"enabled" def:NO], [TBWGStore logPath]]];
   [TBWGStore log:@"hooks installed (WKWebView swizzle + 2s pump + float UI)"];
 }
 
