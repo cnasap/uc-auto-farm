@@ -15,7 +15,7 @@
 #import "TBWoolGuard_JS.h"
 
 #define TBWG_PRE @"tbwg_"
-#define TBWG_VER @"TBWoolGuard v1.2 (iOS14.4)"
+#define TBWG_VER @"TBWoolGuard v1.3 (iOS14.4)"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
@@ -104,6 +104,9 @@ static void TBWGPumpOnce(BOOL manual);
     @"browse":  @([self flag:@"browse" def:NO]),
     @"feed":    @([self flag:@"feed" def:YES]),
     @"reward":  @([self flag:@"reward" def:NO]),
+    @"fuqi":    @([self flag:@"fuqi" def:NO]),
+    @"fuqiTiers": [[self defs] objectForKey:[self k:@"fuqiTiers"]] ?: @"5,10",
+    @"fuqiGap": @([self num:@"fuqiGap" def:8]),
     @"interval":@([self num:@"interval" def:35]),
     @"dailyCap":@([self num:@"dailyCap" def:30]),
     @"typeCap": @([self num:@"typeCap" def:8])
@@ -167,10 +170,13 @@ static void TBWGPumpOnce(BOOL manual);
   BOOL lock = [self flag:@"punishLock" def:NO];
   NSInteger sq = [self num:@"serverQuota" def:-1];
   if (sq >= 0) cap = MIN(cap, sq);
-  return [NSString stringWithFormat:@"%@ EN=%d %ld/%ld%@ 饲料+%ld L%ld/%ld/%ld 冷却%ldm%@",
+  NSInteger fqClick = [st[@"fuqiClick"] integerValue];
+  NSInteger fqWin = [st[@"fuqiWin"] integerValue];
+  return [NSString stringWithFormat:@"%@ EN=%d %ld/%ld%@ 饲料+%ld L%ld/%ld/%ld 冷却%ldm%@ FQ=%d/%ldW%ld",
           lock ? @"LOCK" : @"OK", [self flag:@"enabled" def:NO],
           (long)attempt, (long)cap, sq >= 0 ? @"(服务端额度)" : @"", (long)feed,
-          (long)l1, (long)l2, (long)l3, (long)left, lock ? @" 需人工解锁" : @""];
+          (long)l1, (long)l2, (long)l3, (long)left, lock ? @" 需人工解锁" : @"",
+          [self flag:@"fuqi" def:NO], (long)fqClick, (long)fqWin];
 }
 @end
 
@@ -262,7 +268,8 @@ static void TBWGRefreshConfig(void);
     @{@"key": @"sign",    @"label": @"签到 / 打卡"},
     @{@"key": @"feed",    @"label": @"收饲料 / 领饲料"},
     @{@"key": @"browse",  @"label": @"浏览 / 逛逛"},
-    @{@"key": @"reward",  @"label": @"普通可领奖励"}
+    @{@"key": @"reward",  @"label": @"普通可领奖励"},
+    @{@"key": @"fuqi",    @"label": @"福气兑换点击(真机baxia)"}
   ];
   for (NSDictionary *it in items) {
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 28)];

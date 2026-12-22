@@ -1,6 +1,6 @@
 {
   "name": "TBWoolGuard 保号策略",
-  "version": "1.2",
+  "version": "1.3",
   "principle": "保号优先：宁可少领/不领，绝不对抗风控；命中即停，不重试不补刷",
   "layers": {
     "L1_shadow_throttle": {
@@ -40,7 +40,16 @@
     "foreground_only": true,
     "default_enabled": false,
     "default_on_switches": ["sign", "feed"],
-    "permanently_excluded": ["福气抢兑", "CZJ话费券", "抢兑秒杀", "抽奖", "支付/下单", "借贷", "邀请/助力/拉人", "设备指纹伪造", "签名重放"],
+    "permanently_excluded": ["CZJ话费券", "抢兑秒杀", "抽奖", "支付/下单", "借贷", "邀请/助力/拉人", "设备指纹伪造", "签名重放"],
+    "fuqi_click_module": {
+      "switch": "fuqi（独立开关，默认关；与总开关解耦）",
+      "principle": "只在真机 WebView 内点击页面自身的兑换按钮，请求由页面 JS 发出并自带 baxia 参数(uab/umid/et)，插件只读观察响应，绝不自行构造 redeem 请求/签名/header",
+      "why": "青龙 Python 脚本缺 baxia 三参数，redeem 必被 InsecureAttemptFound 拒；真机页面点击与手动同链路，是当前唯一可绕过该校验且不伪造指纹的方式",
+      "targets": "默认 5,10 元通用红包（fuqiTiers 可配），不点满减/渠道/券类",
+      "min_gap_sec": 8,
+      "risk_action": "命中 InsecureAttemptFound/太热情/系统开小差即按 L2 停场景+冷却，命中 DRAW_WIN 记成功，不连点不重试",
+      "account_note": "9733 可试；felix1314520 已账号级风控，勿开"
+    },
     "server_quota": "解析 canDoTaskTimesLimit/rightsTimesLimit 动态压低每日上限；返回0即整日冷却",
     "watchdog": "注入后2分钟起连续3分钟无有效响应则停摆，不反复注入，需手动触发恢复"
   },

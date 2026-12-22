@@ -6,7 +6,9 @@
  *   1. 只读响应观察，绝不改写请求参数/URL/Header/签名/设备指纹
  *   2. 只点击页面已呈现、可见、未禁用的安全任务按钮，单轮最多 1 次
  *   3. 命中 L1/L2/L3 任意信号立即停摆并分层冷却，绝不补刷试探
- *   4. 排除福气抢兑 / CZJ 话费券 / 支付 / 借贷 / 拉人助力 / 抽奖等高对抗场景
+ *   4. 默认排除福气/CZJ/支付/借贷/拉人；福气兑换点击为独立开关(fuqi)，默认关，
+ *      仅在真机 WebView 内点击页面按钮，由页面 JS 自行生成 baxia 参数(uab/umid/et)，
+ *      插件只读观察响应，绝不自行构造 redeem 请求或签名
  *   5. 不扫整段响应正文做风控误判，只解析 ret/errorCode/errorMsg/status + 业务字段
  */
 (function () {
@@ -19,6 +21,9 @@
     browse: 0,        // 浏览/逛逛（默认关）
     feed: 1,          // 农场收/领饲料（低风险，但 L1 降权立即停）
     reward: 0,        // 普通可领奖励（默认关，不含福气/抢兑）
+    fuqi: 0,          // 福气兑换点击（独立开关，默认关；真机WebView点按钮，页面JS带baxia）
+    fuqiTiers: '5,10',// 福气兑换目标档位（元）
+    fuqiGap: 8,       // 福气点击最小间隔（秒）
     interval: 35,     // 最小操作间隔（秒）
     dailyCap: 30,     // 每日操作上限
     typeCap: 8        // 单类任务每日上限
@@ -27,7 +32,7 @@
   var STATS = {
     date: '', attempt: 0, success: 0, fail: 0, skip: 0, risk: 0,
     l1: 0, l2: 0, l3: 0, feedToday: 0, feedTotal: 0, byType: {},
-    zeroGain: 0, l2Explicit: 0
+    zeroGain: 0, l2Explicit: 0, fuqiClick: 0, fuqiWin: 0
   };
   var L3_SIGNALS = ['SESSION_EXPIRED', 'SESSION_EXOIRED', 'TOKEN_ILLEGAL', 'FAIL_SYS_TOKEN',
     'FAIL_SYS_USER_VALIDATE', 'USER_VALIDATE', 'RGV587', 'RV587', 'ILLEGAL_ACCESS',
@@ -57,6 +62,10 @@
   var lastDomCheck = 0;
   var seenToday = {};
   var pendingClick = null;
+  var lastFuqiAct = 0;
+  var FUQI_URL = /(?:pages-fast\.m\.taobao\.com|main\.m\.taobao\.com).*(?:hudong-dynamic|fuqi|benefit|wztm)|fuqi/i;
+  var FUQI_DENY = /(已抢光|已兑完|抢光|售罄|兑换完|次数已用完|不符合|暂不可)/;
+  var FUQI_BTN = /(立即|马上|点击)?兑换|抢兑|去兑换|马上抢/;
 
   function now() { return Date.now(); }
   function sec() { return Math.floor(now() / 1000); }
@@ -81,6 +90,7 @@
       STATS.skip = 0; STATS.risk = 0; STATS.l1 = 0; STATS.l2 = 0; STATS.l3 = 0;
       STATS.feedToday = 0; STATS.byType = {};
       STATS.zeroGain = 0; STATS.l2Explicit = 0;
+      STATS.fuqiClick = 0; STATS.fuqiWin = 0;
       SERVER_QUOTA = -1; WATCHDOG_STOP = 0;
       seenToday = {};
       /* L3 处罚锁与场景黑名单跨日保留，不因换日自动解锁 */
@@ -153,6 +163,10 @@
     var sig = obj ? [pickField(obj, ['ret', 'errorCode', 'errorMsg', 'msg', 'code', 'status', 'resultStatus'])]
                   : [text.slice(0, 600)];
     var joined = sig.join(' ');
+    if (/DRAW_WIN/.test(text)) {
+      STATS.fuqiWin++;
+      log('FUQI WIN 兑换成功 ' + STATS.fuqiWin + ' ' + String(url || '').slice(0, 70));
+    }
     var hit3 = scanSignals(joined, 3);
     var hit2 = scanSignals(joined, 2);
     if (hit3 || hit2) {
@@ -252,6 +266,61 @@
   var PAGE_DENY = /(login|pay|order|trade|captcha|verify|auth|bind|credit|loan|fuqi|flash|redeem|draw|lottery|alipay)/i;
   var TASK_DENY = /(福气|抢兑|红包雨|充值金|话费券|抽奖|支付|下单|购买|借钱|贷款|信用卡|实名|授权|绑定|邀请|分享|拉人|助力|好友|现金|提现|充值|开通|订阅|自动续费)/;
 
+  /* ===== 福气兑换点击：只在真机 WebView 内点页面按钮，请求由页面 JS 发出（含 baxia 参数） ===== */
+  function fuqiPage() {
+    var href = String(location.href || '');
+    var title = String(document.title || '');
+    return FUQI_URL.test(href) || /福气兑换|红包兑换/.test(title);
+  }
+  function fuqiButtons() {
+    var nodes = document.querySelectorAll('button,a,[role="button"],[class*="btn"],[class*="button"],span');
+    var out = [];
+    for (var i = 0; i < nodes.length && out.length < 30; i++) {
+      var el = nodes[i];
+      if (!visible(el)) continue;
+      var txt = String(el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
+      if (txt.length < 2 || txt.length > 18) continue;
+      if (!FUQI_BTN.test(txt)) continue;
+      if (FUQI_DENY.test(txt)) continue;
+      var cn = String(el.className || '');
+      if (/disabled|gray|grey|forbid/i.test(cn)) continue;
+      var ctx = '';
+      var p = el;
+      for (var k = 0; k < 4 && p; k++) { ctx += ' ' + String(p.textContent || ''); p = p.parentElement; }
+      if (FUQI_DENY.test(ctx.slice(0, 400))) continue;
+      var mm = ctx.match(/(\d{1,3})\s*元/);
+      var tier = mm ? parseInt(mm[1], 10) : 0;
+      out.push({ el: el, tier: tier, txt: txt, key: 'fuqi|' + tier });
+    }
+    return out;
+  }
+  function runFuqi() {
+    if (!CFG.fuqi || PUNISH_LOCK || COOL_UNTIL > now()) return;
+    if (!fuqiPage()) return;
+    if (now() - lastFuqiAct < CFG.fuqiGap * 1000) return;
+    var want = String(CFG.fuqiTiers || '5,10').split(',');
+    var list = fuqiButtons();
+    var picked = null;
+    for (var i = 0; i < list.length; i++) {
+      if (want.indexOf(String(list[i].tier)) < 0) continue;
+      if (seenToday[list[i].key]) continue;
+      picked = list[i]; break;
+    }
+    if (!picked) return;
+    lastFuqiAct = now();
+    seenToday[picked.key] = 1;
+    STATS.fuqiClick++;
+    pendingClick = { fuqi: true, tier: picked.tier, key: picked.key };
+    log('FUQI click ' + picked.tier + '元 "' + picked.txt + '" by page JS (baxia auto)');
+    try { picked.el.click(); } catch (e) {
+      pendingClick = null; STATS.fail++; log('FUQI click err ' + String(e));
+    }
+    setTimeout(function () {
+      if (pendingClick && pendingClick.fuqi) {
+        pendingClick = null; STATS.fail++; log('FUQI no response in 6s');
+      }
+    }, 6000);
+  }
   function goodPage() {
     var href = String(location.href || '');
     if (location.protocol !== 'https:') return false;
@@ -356,6 +425,7 @@
 
   function tick() {
     ensureDay();
+    if (CFG.fuqi) { try { runFuqi(); } catch (e) { log('FUQI err ' + String(e)); } }
     if (CFG.enabled && checkDomRisk()) return;
     if (COOL_UNTIL > now() || PUNISH_LOCK || WATCHDOG_STOP) return;
     if (now() - booted < 8000) return;
@@ -397,6 +467,7 @@
       ' ok=' + STATS.success +
       ' feed=+' + STATS.feedToday +
       ' L1/2/3=' + STATS.l1 + '/' + STATS.l2 + '/' + STATS.l3 +
+      ' FQ=' + CFG.fuqi + '/' + STATS.fuqiClick + 'W' + STATS.fuqiWin +
       ' cool=' + cool + 'm' + (PUNISH_LOCK ? ' LOCK' : '') + (WATCHDOG_STOP ? ' WD' : '');
   };
   window.__tbwgDrain = function () {
@@ -409,7 +480,8 @@
         l1: STATS.l1, l2: STATS.l2, l3: STATS.l3,
         feedToday: STATS.feedToday, feedTotal: STATS.feedTotal,
         byType: Object.assign({}, STATS.byType),
-        zeroGain: STATS.zeroGain, l2Explicit: STATS.l2Explicit
+        zeroGain: STATS.zeroGain, l2Explicit: STATS.l2Explicit,
+        fuqiClick: STATS.fuqiClick, fuqiWin: STATS.fuqiWin
       },
       coolUntil: Math.floor(COOL_UNTIL / 1000),
       coolReason: COOL_REASON,
@@ -418,6 +490,7 @@
       serverQuota: SERVER_QUOTA,
       watchdog: WATCHDOG_STOP,
       sceneBan: Object.assign({}, SCENE_BAN),
+      fuqiClick: STATS.fuqiClick, fuqiWin: STATS.fuqiWin,
       ui: window.__tbwgUI()
     };
     LOG = [];

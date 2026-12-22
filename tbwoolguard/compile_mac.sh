@@ -10,7 +10,7 @@ if [ -d /Applications/Xcode_14.3.1.app/Contents/Developer ]; then
 fi
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 MINOS=${IOS_MIN_VERSION:-14.4}
-COMMON="-isysroot $SDK -miphoneos-version-min=$MINOS -fobjc-arc -fobjc-runtime=ios-14.0 -dynamiclib -undefined dynamic_lookup -framework Foundation -framework UIKit -framework WebKit -O2 -Wall -Wno-deprecated-declarations"
+COMMON="-isysroot $SDK -miphoneos-version-min=$MINOS -fobjc-arc -fobjc-runtime=ios-12.0 -dynamiclib -undefined dynamic_lookup -framework Foundation -framework UIKit -framework WebKit -framework CoreGraphics -O2 -Wall -Wno-deprecated-declarations"
 
 LDID="./ldid"
 if [ ! -x "$LDID" ]; then LDID=$(command -v ldid || true); fi
