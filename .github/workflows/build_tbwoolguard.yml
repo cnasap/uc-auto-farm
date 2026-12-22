@@ -8,6 +8,9 @@ on:
       - '.github/workflows/build_tbwoolguard.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
@@ -58,9 +61,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -e
           cp tbwoolguard/TBWoolGuard.dylib /tmp/TBWoolGuard.dylib
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git checkout --orphan dylib-build
           git rm -rf . >/dev/null 2>&1 || true
           mkdir -p dist
