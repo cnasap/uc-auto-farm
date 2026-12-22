@@ -1,0 +1,575 @@
+/*
+ * TBWoolGuard v1.0 - 淘宝(TB) TrollStore 保守羊毛任务插件
+ * 参考 AntForestPort v3.3.2 的「独立开关 + 安全白名单 + 风控冷却 + 统计面板」架构
+ * 与 UCAutoFarm 的「纯 ObjC + WKWebView swizzle + 悬浮窗」无依赖注入方式
+ *
+ * 安全原则（硬编码，不可通过开关放宽）：
+ *   - 不伪造请求/签名/UA/设备指纹/步数，不 hook 安全 SDK
+ *   - JS 侧只读响应观察 + 单轮最多 1 次可见按钮点击
+ *   - 命中风控/会话失效立即熔断冷却（软 30min / 硬 24h）
+ *   - 福气抢兑、CZJ 话费券、支付/借贷/拉人助力全部排除
+ */
+#import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
+#import <objc/runtime.h>
+#import "TBWoolGuard_JS.h"
+
+#define TBWG_PRE @"tbwg_"
+#define TBWG_VER @"TBWoolGuard v1.1 (iOS14.4)"
+
+/* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
+static void TBWGAdminJS(NSString *js);
+static void TBWGPumpOnce(BOOL manual);
+
+#pragma mark - Store
+
+@interface TBWGStore : NSObject
++ (BOOL)flag:(NSString *)key def:(BOOL)def;
++ (void)setFlag:(NSString *)key val:(BOOL)val;
++ (NSInteger)num:(NSString *)key def:(NSInteger)def;
++ (void)setNum:(NSString *)key val:(NSInteger)val;
++ (NSString *)logPath;
++ (void)log:(NSString *)line;
++ (void)clearLog;
++ (NSDictionary *)config;
++ (void)applyDrain:(NSDictionary *)d;
++ (NSString *)statusText;
+@end
+
+@implementation TBWGStore
+
++ (NSUserDefaults *)defs { return [NSUserDefaults standardUserDefaults]; }
++ (NSString *)k:(NSString *)key { return [TBWG_PRE stringByAppendingString:key]; }
++ (BOOL)flag:(NSString *)key def:(BOOL)def {
+  NSUserDefaults *d = [self defs];
+  NSString *k = [self k:key];
+  if ([d objectForKey:k] == nil) return def;
+  return [d boolForKey:k];
+}
++ (void)setFlag:(NSString *)key val:(BOOL)val {
+  [[self defs] setBool:val forKey:[self k:key]];
+  [[self defs] synchronize];
+}
++ (NSInteger)num:(NSString *)key def:(NSInteger)def {
+  NSUserDefaults *d = [self defs];
+  NSString *k = [self k:key];
+  if ([d objectForKey:k] == nil) return def;
+  return [d integerForKey:k];
+}
++ (void)setNum:(NSString *)key val:(NSInteger)val {
+  [[self defs] setInteger:val forKey:[self k:key]];
+  [[self defs] synchronize];
+}
++ (NSString *)logPath {
+  return [NSTemporaryDirectory() stringByAppendingPathComponent:@"tbwool.log"];
+}
++ (void)log:(NSString *)line {
+  static NSLock *lock = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ lock = [[NSLock alloc] init]; });
+  [lock lock];
+  @try {
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    [f setDateFormat:@"yyyy-MM-dd HH:mm:ss"];
+    NSString *s = [NSString stringWithFormat:@"%@ %@\n", [f stringFromDate:[NSDate date]], line];
+    NSString *p = [self logPath];
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:p];
+    if (!fh) {
+      [[NSData data] writeToFile:p atomically:YES];
+      fh = [NSFileHandle fileHandleForWritingAtPath:p];
+    }
+    if (fh) {
+      unsigned long long sz = [fh seekToEndOfFile];
+      if (sz > 512 * 1024) {
+        [fh truncateFileAtOffset:0];
+      } else {
+        [fh seekToEndOfFile];
+      }
+      [fh writeData:[s dataUsingEncoding:NSUTF8StringEncoding]];
+      [fh closeFile];
+    }
+  } @catch (NSException *e) {
+    NSLog(@"[TBWoolGuard] log err %@", e);
+  }
+  [lock unlock];
+}
++ (void)clearLog {
+  [[NSData data] writeToFile:[self logPath] atomically:YES];
+  [self log:@"logs cleared"];
+}
++ (NSDictionary *)config {
+  return @{
+    @"enabled": @([self flag:@"enabled" def:NO]),
+    @"sign":    @([self flag:@"sign" def:YES]),
+    @"browse":  @([self flag:@"browse" def:NO]),
+    @"feed":    @([self flag:@"feed" def:YES]),
+    @"reward":  @([self flag:@"reward" def:NO]),
+    @"interval":@([self num:@"interval" def:35]),
+    @"dailyCap":@([self num:@"dailyCap" def:30]),
+    @"typeCap": @([self num:@"typeCap" def:8])
+  };
+}
++ (void)applyDrain:(NSDictionary *)d {
+  if (![d isKindOfClass:[NSDictionary class]]) return;
+  NSArray *lines = d[@"log"];
+  if ([lines isKindOfClass:[NSArray class]]) {
+    for (id l in lines) {
+      if ([l isKindOfClass:[NSString class]]) {
+        if ([l hasPrefix:@"TBWG_RISK|"]) {
+          [self log:l];
+          [self setNum:@"riskLast" val:(NSInteger)[[NSDate date] timeIntervalSince1970]];
+        } else {
+          [self log:[@"JS>> " stringByAppendingString:l]];
+        }
+      }
+    }
+  }
+  NSDictionary *st = d[@"stats"];
+  if ([st isKindOfClass:[NSDictionary class]]) {
+    NSString *day = st[@"date"];
+    if (day) [[self defs] setObject:day forKey:[self k:@"statsDate"]];
+    [[self defs] setObject:st forKey:[self k:@"stats"]];
+    [[self defs] synchronize];
+  }
+  NSNumber *cu = d[@"coolUntil"];
+  if ([cu isKindOfClass:[NSNumber class]]) {
+    [self setNum:@"coolUntil" val:[cu longLongValue]];
+  }
+  NSNumber *lv = d[@"level"];
+  if ([lv isKindOfClass:[NSNumber class]]) [self setNum:@"riskLevel" val:[lv integerValue]];
+  NSNumber *pl = d[@"punishLock"];
+  if ([pl isKindOfClass:[NSNumber class]]) [self setFlag:@"punishLock" val:[pl boolValue]];
+  NSDictionary *ban = d[@"sceneBan"];
+  if ([ban isKindOfClass:[NSDictionary class]]) [[self defs] setObject:ban forKey:[self k:@"sceneBan"]];
+  NSString *cr = d[@"coolReason"];
+  if ([cr isKindOfClass:[NSString class]] && cr.length > 0) {
+    [[self defs] setObject:cr forKey:[self k:@"coolReason"]];
+  }
+  [[self defs] synchronize];
+}
++ (NSString *)statusText {
+  NSDictionary *st = [[self defs] objectForKey:[self k:@"stats"]];
+  NSInteger attempt = [st[@"attempt"] integerValue];
+  NSInteger feed = [st[@"feedToday"] integerValue];
+  NSInteger l1 = [st[@"l1"] integerValue];
+  NSInteger l2 = [st[@"l2"] integerValue];
+  NSInteger l3 = [st[@"l3"] integerValue];
+  NSInteger cap = [self num:@"dailyCap" def:30];
+  NSInteger cool = [self num:@"coolUntil" def:0];
+  NSInteger left = cool > (NSInteger)[[NSDate date] timeIntervalSince1970]
+      ? (cool - (NSInteger)[[NSDate date] timeIntervalSince1970]) / 60 : 0;
+  BOOL lock = [self flag:@"punishLock" def:NO];
+  return [NSString stringWithFormat:@"%@ EN=%d %ld/%ld 饲料+%ld L%ld/%ld/%ld 冷却%ldm%@",
+          lock ? @"LOCK" : @"OK", [self flag:@"enabled" def:NO],
+          (long)attempt, (long)cap, (long)feed, (long)l1, (long)l2, (long)l3,
+          (long)left, lock ? @" 需人工解锁" : @""];
+}
+@end
+
+#pragma mark - Window (仅命中悬浮窗区域，不拦截淘宝操作)
+
+@interface TBWGWindow : UIWindow
+@end
+@implementation TBWGWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  UIView *hit = [super hitTest:point withEvent:event];
+  if (hit == self.rootViewController.view || hit == self) return nil;
+  return hit;
+}
+@end
+
+#pragma mark - Float UI
+
+@interface TBWGFloatView : UIView
+@property (nonatomic, strong) UIView *collapsed;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIScrollView *panel;
+@property (nonatomic, strong) UILabel *detailLabel;
+@property (nonatomic, assign) BOOL expanded;
+@property (nonatomic, assign) CGPoint dragStart;
+@end
+
+static TBWGWindow *tbwgWindow = nil;
+static TBWGFloatView *tbwgFloat = nil;
+
+static void TBWGRefreshConfig(void);
+
+@implementation TBWGFloatView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.backgroundColor = [UIColor clearColor];
+    self.clipsToBounds = NO;
+    [self buildCollapsed];
+    [self buildPanel];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
+    [self.collapsed addGestureRecognizer:pan];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap)];
+    [self.collapsed addGestureRecognizer:tap];
+    [self refresh];
+  }
+  return self;
+}
+- (void)buildCollapsed {
+  CGFloat w = 204, h = 34;
+  self.collapsed = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, h)];
+  self.collapsed.backgroundColor = [[UIColor colorWithRed:0.10 green:0.12 blue:0.16 alpha:1.0] colorWithAlphaComponent:0.88];
+  self.collapsed.layer.cornerRadius = 17;
+  self.collapsed.layer.borderWidth = 1;
+  self.collapsed.layer.borderColor = [UIColor colorWithRed:0.30 green:0.72 blue:0.52 alpha:0.8].CGColor;
+  self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 4, w - 20, h - 8)];
+  self.statusLabel.textColor = [UIColor whiteColor];
+  self.statusLabel.font = [UIFont boldSystemFontOfSize:11];
+  self.statusLabel.text = @"TBWoolGuard ...";
+  [self.collapsed addSubview:self.statusLabel];
+  [self addSubview:self.collapsed];
+  self.frame = CGRectMake(self.frame.origin.x, self.frame.origin.y, w, h);
+}
+- (void)buildPanel {
+  CGFloat w = 290, h = 430;
+  self.panel = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 40, w, h)];
+  self.panel.hidden = YES;
+  self.panel.backgroundColor = [[UIColor colorWithRed:0.10 green:0.12 blue:0.16 alpha:1.0] colorWithAlphaComponent:0.96];
+  self.panel.layer.cornerRadius = 14;
+  self.panel.layer.borderWidth = 1;
+  self.panel.layer.borderColor = [UIColor colorWithRed:0.30 green:0.72 blue:0.52 alpha:0.7].CGColor;
+  [self addSubview:self.panel];
+
+  CGFloat y = 12;
+  UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 24)];
+  title.text = [NSString stringWithFormat:@"%@  |  安全优先", TBWG_VER];
+  title.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
+  title.font = [UIFont boldSystemFontOfSize:13];
+  [self.panel addSubview:title]; y += 30;
+
+  self.detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 40)];
+  self.detailLabel.textColor = [UIColor lightGrayColor];
+  self.detailLabel.font = [UIFont systemFontOfSize:11];
+  self.detailLabel.numberOfLines = 2;
+  [self.panel addSubview:self.detailLabel]; y += 46;
+
+  NSArray *items = @[
+    @{@"key": @"enabled", @"label": @"总开关（默认关）"},
+    @{@"key": @"sign",    @"label": @"签到 / 打卡"},
+    @{@"key": @"feed",    @"label": @"收饲料 / 领饲料"},
+    @{@"key": @"browse",  @"label": @"浏览 / 逛逛"},
+    @{@"key": @"reward",  @"label": @"普通可领奖励"}
+  ];
+  for (NSDictionary *it in items) {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 28)];
+    l.text = it[@"label"];
+    l.textColor = [UIColor whiteColor];
+    l.font = [UIFont systemFontOfSize:12];
+    [self.panel addSubview:l];
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, y, 51, 31)];
+    sw.on = [TBWGStore flag:it[@"key"] def:[it[@"key"] isEqualToString:@"sign"] || [it[@"key"] isEqualToString:@"feed"]];
+    sw.tag = [it[@"key"] hash] & 0xFFFF;
+    objc_setAssociatedObject(sw, "tbwg_key", it[@"key"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [sw addTarget:self action:@selector(onSwitch:) forControlEvents:UIControlEventValueChanged];
+    [self.panel addSubview:sw];
+    y += 36;
+  }
+  y += 6;
+  for (int i = 0; i < 2; i++) {
+    BOOL isInterval = (i == 0);
+    NSString *key = isInterval ? @"interval" : @"dailyCap";
+    NSInteger def = isInterval ? 35 : 30;
+    NSInteger lo = isInterval ? 20 : 5;
+    NSInteger hi = isInterval ? 120 : 60;
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 20)];
+    l.text = [NSString stringWithFormat:@"%@: %ld（%ld-%ld）",
+              isInterval ? @"最小间隔(秒)" : @"每日上限(次)",
+              (long)[TBWGStore num:key def:def], (long)lo, (long)hi];
+    l.textColor = [UIColor whiteColor];
+    l.font = [UIFont systemFontOfSize:11];
+    l.tag = 900 + i;
+    [self.panel addSubview:l];
+    UISlider *sl = [[UISlider alloc] initWithFrame:CGRectMake(14, y + 22, w - 28, 24)];
+    sl.minimumValue = lo; sl.maximumValue = hi;
+    sl.value = [TBWGStore num:key def:def];
+    sl.tag = 800 + i;
+    objc_setAssociatedObject(sl, "tbwg_key", key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [sl addTarget:self action:@selector(onSlider:) forControlEvents:UIControlEventValueChanged];
+    [self.panel addSubview:sl];
+    y += 52;
+  }
+
+  NSArray *btns = @[@"手动触发一次", @"清除风控冷却", @"清空日志", @"收起"];
+  CGFloat bw = (w - 36) / 2;
+  for (int i = 0; i < btns.count; i++) {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.frame = CGRectMake(14 + (i % 2) * (bw + 8), y + (i / 2) * 38, bw, 32);
+    [b setTitle:btns[i] forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0] forState:UIControlStateNormal];
+    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.10];
+    b.layer.cornerRadius = 8;
+    b.tag = 700 + i;
+    [b addTarget:self action:@selector(onButton:) forControlEvents:UIControlEventTouchUpInside];
+    [self.panel addSubview:b];
+  }
+  y += 84;
+  self.panel.contentSize = CGSizeMake(w, y + 10);
+}
+- (void)refresh {
+  self.statusLabel.text = [TBWGStore statusText];
+  NSDictionary *st = [[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@stats", TBWG_PRE]];
+  NSInteger cool = [TBWGStore num:@"coolUntil" def:0];
+  NSInteger left = cool > (NSInteger)[[NSDate date] timeIntervalSince1970]
+      ? (cool - (NSInteger)[[NSDate date] timeIntervalSince1970]) / 60 : 0;
+  NSString *reason = [[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@coolReason", TBWG_PRE]];
+  NSInteger ok = [st[@"success"] integerValue];
+  NSInteger fails = [st[@"fail"] integerValue];
+  NSInteger bans = [[[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@sceneBan", TBWG_PRE]] count];
+  NSString *base = [NSString stringWithFormat:@"确认成功 %ld 未确认 %ld 场景黑名单 %ld\nL1降权停场景 / L2空列表停30分 / L3功能限制停24h",
+                    (long)ok, (long)fails, (long)bans];
+  if ([TBWGStore flag:@"punishLock" def:NO]) {
+    self.detailLabel.text = [NSString stringWithFormat:@"账号级功能限制(L3)已锁：%@\n静默24-72h，仅人工确认后解锁，勿硬刷", reason ?: @"PUNISH"];
+  } else if (left > 0) {
+    self.detailLabel.text = [NSString stringWithFormat:@"风控冷却 %ld 分钟：%@\n%@", (long)left, reason ?: @"安全策略", base];
+  } else {
+    self.detailLabel.text = base;
+  }
+  UIColor *border = [TBWGStore flag:@"enabled" def:NO]
+      ? [UIColor colorWithRed:0.30 green:0.85 blue:0.55 alpha:0.9]
+      : [UIColor colorWithRed:0.60 green:0.62 blue:0.66 alpha:0.7];
+  self.collapsed.layer.borderColor = border.CGColor;
+}
+- (void)onTap {
+  self.expanded = !self.expanded;
+  self.panel.hidden = !self.expanded;
+  [self refresh];
+}
+- (void)onPan:(UIPanGestureRecognizer *)g {
+  if (self.expanded) return;
+  CGPoint p = [g translationInView:self.superview];
+  CGPoint c = self.center;
+  c.x += p.x; c.y += p.y;
+  c.x = MAX(90, MIN([UIScreen mainScreen].bounds.size.width - 90, c.x));
+  c.y = MAX(40, MIN([UIScreen mainScreen].bounds.size.height - 40, c.y));
+  self.center = c;
+  [g setTranslation:CGPointZero inView:self.superview];
+}
+- (void)onSwitch:(UISwitch *)sw {
+  NSString *key = objc_getAssociatedObject(sw, "tbwg_key");
+  if (!key) return;
+  [TBWGStore setFlag:key val:sw.on];
+  [TBWGStore log:[NSString stringWithFormat:@"SET %@=%d", key, sw.on]];
+  TBWGRefreshConfig();
+  [self refresh];
+}
+- (void)onSlider:(UISlider *)sl {
+  NSString *key = objc_getAssociatedObject(sl, "tbwg_key");
+  if (!key) return;
+  [TBWGStore setNum:key val:(NSInteger)sl.value];
+  for (UIView *v in self.panel.subviews) {
+    if ([v isKindOfClass:[UILabel class]] && v.tag == 900 + sl.tag - 800) {
+      ((UILabel *)v).text = [NSString stringWithFormat:@"%@: %ld",
+          [key isEqualToString:@"interval"] ? @"最小间隔(秒)" : @"每日上限(次)", (long)sl.value];
+    }
+  }
+  TBWGRefreshConfig();
+}
+- (void)onButton:(UIButton *)b {
+  if (b.tag == 700) {
+    TBWGRefreshConfig();
+    TBWGPumpOnce(YES);
+  } else if (b.tag == 701) {
+    [TBWGStore setNum:@"coolUntil" val:0];
+    [TBWGStore setFlag:@"punishLock" val:NO];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d removeObjectForKey:[NSString stringWithFormat:@"%@coolReason", TBWG_PRE]];
+    [d removeObjectForKey:[NSString stringWithFormat:@"%@sceneBan", TBWG_PRE]];
+    [d removeObjectForKey:[NSString stringWithFormat:@"%@riskLevel", TBWG_PRE]];
+    [d synchronize];
+    [TBWGStore log:@"COOLDOWN / L3 LOCK cleared by user (confirm 24-72h rest first)"];
+    TBWGAdminJS(@"window.__tbwgClearCooldown&&window.__tbwgClearCooldown()");
+    [self refresh];
+  } else if (b.tag == 702) {
+    [TBWGStore clearLog];
+  } else if (b.tag == 703) {
+    self.expanded = NO;
+    self.panel.hidden = YES;
+  }
+}
+@end
+
+#pragma mark - WebView hooks & pump
+
+static NSHashTable *tbwgWebs = nil;
+
+static void TBWGEnsureWindow(void) {
+  if (tbwgWindow) return;
+  CGRect b = [UIScreen mainScreen].bounds;
+  UIWindowScene *scene = nil;
+  if (@available(iOS 13.0, *)) {
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+      if ([sc isKindOfClass:[UIWindowScene class]] && sc.activationState == UISceneActivationStateForegroundActive) {
+        scene = (UIWindowScene *)sc; break;
+      }
+    }
+  }
+  if (scene) {
+    tbwgWindow = [[TBWGWindow alloc] initWithWindowScene:scene];
+  } else {
+    tbwgWindow = [[TBWGWindow alloc] initWithFrame:b];
+  }
+  tbwgWindow.frame = b;
+  tbwgWindow.windowLevel = UIWindowLevelAlert + 1;
+  tbwgWindow.backgroundColor = [UIColor clearColor];
+  tbwgWindow.clipsToBounds = NO;
+  UIViewController *vc = [[UIViewController alloc] init];
+  vc.view.backgroundColor = [UIColor clearColor];
+  tbwgWindow.rootViewController = vc;
+  tbwgFloat = [[TBWGFloatView alloc] initWithFrame:CGRectMake(b.size.width - 214, 140, 204, 34)];
+  [vc.view addSubview:tbwgFloat];
+  tbwgWindow.hidden = NO;
+  [TBWGStore log:[NSString stringWithFormat:@"%@ loaded | enabled=%d", TBWG_VER, [TBWGStore flag:@"enabled" def:NO]]];
+  [TBWGStore log:@"hooks installed (WKWebView swizzle + 2s pump + float UI)"];
+}
+
+static void TBWGRegisterWeb(WKWebView *w) {
+  if (!w || !tbwgWebs) return;
+  @synchronized (tbwgWebs) { [tbwgWebs addObject:w]; }
+}
+
+static void TBWGAdminJS(NSString *js) {
+  if (!js) return;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!tbwgWebs) return;
+    NSArray *arr;
+    @synchronized (tbwgWebs) { arr = [tbwgWebs allObjects]; }
+    for (WKWebView *w in arr) {
+      @try { [w evaluateJavaScript:js completionHandler:nil]; } @catch (NSException *e) {}
+    }
+  });
+}
+
+static void TBWGRefreshConfig(void) {
+  NSError *err = nil;
+  NSData *data = [NSJSONSerialization dataWithJSONObject:[TBWGStore config] options:0 error:&err];
+  if (err || !data) return;
+  NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  NSString *js = [NSString stringWithFormat:@"window.__tbwgSetConfig&&window.__tbwgSetConfig(%@)", json];
+  TBWGAdminJS(js);
+}
+
+static void TBWGDrain(void) {
+  if (!tbwgWebs) return;
+  NSArray *arr;
+  @synchronized (tbwgWebs) { arr = [tbwgWebs allObjects]; }
+  for (WKWebView *w in arr) {
+    @try {
+      [w evaluateJavaScript:@"window.__tbwgDrain?window.__tbwgDrain():''" completionHandler:^(id ret, NSError *err) {
+        if (err || ![ret isKindOfClass:[NSString class]] || [ret length] < 4) return;
+        NSData *d = [ret dataUsingEncoding:NSUTF8StringEncoding];
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if ([obj isKindOfClass:[NSDictionary class]]) [TBWGStore applyDrain:obj];
+        if (tbwgFloat) [tbwgFloat performSelectorOnMainThread:@selector(refresh) withObject:nil waitUntilDone:NO];
+      }];
+    } @catch (NSException *e) {}
+  }
+}
+
+static void TBWGPumpOnce(BOOL manual) {
+  if (!tbwgWebs) return;
+  TBWGRefreshConfig();
+  NSArray *arr;
+  @synchronized (tbwgWebs) { arr = [tbwgWebs allObjects]; }
+  for (WKWebView *w in arr) {
+    @try {
+      [w evaluateJavaScript:@"window.__tbwgInstalled?1:0" completionHandler:^(id ret, NSError *err) {
+        if (err || ![ret respondsToSelector:@selector(boolValue)] || ![ret boolValue]) {
+          @try { [w evaluateJavaScript:TBWG_JS completionHandler:^(id r2, NSError *e2) {
+            if (e2) {
+              [TBWGStore log:[NSString stringWithFormat:@"inject err %@", e2]];
+            } else {
+              TBWGRefreshConfig();
+              if (manual) {
+                @try { [w evaluateJavaScript:@"window.__tbwgManual&&window.__tbwgManual()" completionHandler:nil]; } @catch (NSException *e3) {}
+              }
+            }
+          }]; } @catch (NSException *e) {}
+        } else if (manual) {
+          @try { [w evaluateJavaScript:@"window.__tbwgManual&&window.__tbwgManual()" completionHandler:nil]; } @catch (NSException *e) {}
+        }
+      }];
+    } @catch (NSException *e) {}
+  }
+  if (!manual) TBWGDrain();
+}
+
+#pragma mark - Swizzles
+
+@interface WKWebView (TBWoolGuard)
+- (instancetype)tbwg_initWithFrame:(CGRect)frame;
+- (instancetype)tbwg_initWithFrame:(CGRect)frame configuration:(WKWebViewConfiguration *)cfg;
+- (instancetype)tbwg_initWithCoder:(NSCoder *)coder;
+- (void)tbwg_evaluateJavaScript:(NSString *)js completionHandler:(void (^)(id, NSError *))completionHandler;
+@end
+
+@implementation WKWebView (TBWoolGuard)
+- (instancetype)tbwg_initWithFrame:(CGRect)frame {
+  id obj = [self tbwg_initWithFrame:frame];
+  TBWGRegisterWeb(self);
+  return obj;
+}
+- (instancetype)tbwg_initWithFrame:(CGRect)frame configuration:(WKWebViewConfiguration *)cfg {
+  id obj = [self tbwg_initWithFrame:frame configuration:cfg];
+  TBWGRegisterWeb(self);
+  return obj;
+}
+- (instancetype)tbwg_initWithCoder:(NSCoder *)coder {
+  id obj = [self tbwg_initWithCoder:coder];
+  TBWGRegisterWeb(self);
+  return obj;
+}
+- (void)tbwg_evaluateJavaScript:(NSString *)js completionHandler:(void (^)(id, NSError *))completionHandler {
+  [self tbwg_evaluateJavaScript:js completionHandler:completionHandler];
+  if ([js isKindOfClass:[NSString class]] && [js length] < 4000) {
+    TBWGRegisterWeb(self);
+  }
+}
+@end
+
+static void tbwg_swizzle(Class cls, SEL orig, SEL alt) {
+  Method a = class_getInstanceMethod(cls, orig);
+  Method b = class_getInstanceMethod(cls, alt);
+  if (!a || !b) return;
+  if (class_addMethod(cls, orig, method_getImplementation(b), method_getTypeEncoding(b))) {
+    class_replaceMethod(cls, alt, method_getImplementation(a), method_getTypeEncoding(a));
+  } else {
+    method_exchangeImplementations(a, b);
+  }
+}
+
+__attribute__((constructor)) static void tbwg_init(void) {
+  @autoreleasepool {
+    tbwgWebs = [NSHashTable weakObjectsHashTable];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      TBWGEnsureWindow();
+      tbwg_swizzle([WKWebView class], @selector(initWithFrame:), @selector(tbwg_initWithFrame:));
+      tbwg_swizzle([WKWebView class], @selector(initWithFrame:configuration:), @selector(tbwg_initWithFrame:configuration:));
+      tbwg_swizzle([WKWebView class], @selector(initWithCoder:), @selector(tbwg_initWithCoder:));
+      tbwg_swizzle([WKWebView class], @selector(evaluateJavaScript:completionHandler:), @selector(tbwg_evaluateJavaScript:completionHandler:));
+      [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
+        BOOL foreground = NO;
+        if (@available(iOS 13.0, *)) {
+          for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if ([sc isKindOfClass:[UIWindowScene class]] &&
+                sc.activationState == UISceneActivationStateForegroundActive) {
+              foreground = YES; break;
+            }
+          }
+        } else {
+          foreground = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+        }
+        if (foreground) TBWGPumpOnce(NO);
+      }];
+      [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+        object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+          TBWGRefreshConfig();
+        }];
+    });
+  }
+}

@@ -1,0 +1,65 @@
+name: Build TBWoolGuard (iOS 14.4 dylib)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'tbwoolguard/**'
+      - '.github/workflows/build_tbwoolguard.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Static checks
+        working-directory: tbwoolguard
+        run: |
+          python3 pack_js.py
+          node --check tbwool_engine.js
+          python3 check_src.py
+
+      - name: Compile dylib for iOS 14.4 arm64
+        working-directory: tbwoolguard
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK=$SDK"
+          clang -dynamiclib \
+            -target arm64-apple-ios14.4 \
+            -isysroot "$SDK" \
+            -fobjc-arc \
+            -fobjc-runtime=ios-14.0 \
+            -fno-objc-msgsend-selector-stubs \
+            -framework Foundation \
+            -framework UIKit \
+            -framework WebKit \
+            -o TBWoolGuard.dylib \
+            TBWoolGuard.m
+          file TBWoolGuard.dylib
+          lipo -info TBWoolGuard.dylib
+          ls -lh TBWoolGuard.dylib
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TBWoolGuard-iOS14.4-dylib
+          path: tbwoolguard/TBWoolGuard.dylib
+          retention-days: 90
+
+      - name: Publish dylib to dylib-build branch (for SSH auto pull)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp tbwoolguard/TBWoolGuard.dylib /tmp/TBWoolGuard.dylib
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan dylib-build
+          git rm -rf . >/dev/null 2>&1 || true
+          mkdir -p dist
+          cp /tmp/TBWoolGuard.dylib dist/TBWoolGuard.dylib
+          git add -f dist/TBWoolGuard.dylib
+          git commit -m "ci: TBWoolGuard iOS14.4 dylib $(date -u +%Y%m%d-%H%M%S)"
+          git push --force origin HEAD:dylib-build
