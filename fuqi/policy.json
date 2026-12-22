@@ -1,0 +1,21 @@
+{
+  "name": "TBFuqiRedeem 抢兑策略（独立插件，装 TM）",
+  "version": "1.0",
+  "plugin": "TBFuqiRedeem.dylib — 仅福气兑换点击；装天猫 TM，与任务插件分离，按需启停避免黑号",
+  "principle": "保号优先：真机 WebView 点页面按钮，请求由页面 JS 自带 baxia 参数(uab/umid/et)，插件只读观察响应，绝不自建请求/签名/header/指纹",
+  "switches": {
+    "master": "总开关 enabled，默认关；需要抢才开，不用就关",
+    "tiers": ["5元", "10元", "100元"],
+    "tier_note": "各档独立勾选，只勾 100 就只抢 100；1/2 元不参与（手动可抢）"
+  },
+  "daily_limit": {
+    "per_account_per_tier": 1,
+    "stop_on_win": "DRAW_WIN 成功即停该档；已勾选档位全部完成后整场停",
+    "reset": "每日 0 点重置计数；处罚锁不随换日自动解锁"
+  },
+  "risk": {
+    "L2": {"signals": ["InsecureAttemptFound", "太热情", "请稍后再试", "系统开小差", "操作频繁"], "action": "停场景冷却30分钟，不连点不重试"},
+    "L3": {"signals": ["功能限制", "USER_VALIDATE", "RGV587", "SESSION_EXPIRED", "TOKEN_ILLEGAL"], "action": "全停+处罚锁24h，需人工确认解锁"}
+  },
+  "why_split": "抢兑与任务分离：黑号风险隔离，抢兑只在需要时开，任务插件常开不受影响；抢兑装 TM 与任务装 TB 分开设备画像"
+}

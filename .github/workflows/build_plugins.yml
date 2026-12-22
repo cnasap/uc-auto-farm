@@ -1,0 +1,71 @@
+name: Build TBWoolTasks + TBFuqiRedeem (iOS 14.4 dylibs)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'tasks/**'
+      - 'fuqi/**'
+      - '.github/workflows/build_plugins.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Static checks
+        run: |
+          cd tasks && python3 pack_js.py && node --check tbwool_engine.js && python3 check_src.py && cd ..
+          cd fuqi  && python3 pack_js.py && node --check tbfuqi_engine.js && python3 check_src.py && cd ..
+
+      - name: Compile both dylibs for iOS 14.4 arm64
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK=$SDK"
+          COMMON="-target arm64-apple-ios14.4 -isysroot $SDK -fobjc-arc -fobjc-runtime=ios-12.0 -fno-objc-msgsend-selector-stubs -framework Foundation -framework UIKit -framework WebKit -framework CoreGraphics"
+          cd tasks
+          if ! clang -dynamiclib $COMMON -o TBWoolTasks.dylib TBWoolTasks.m 2> /tmp/tasks.err; then
+            echo "::error::$(head -c 2500 /tmp/tasks.err | tr '\n' ' ')"; cat /tmp/tasks.err; exit 1
+          fi
+          cd ../fuqi
+          if ! clang -dynamiclib $COMMON -o TBFuqiRedeem.dylib TBFuqiRedeem.m 2> /tmp/fuqi.err; then
+            echo "::error::$(head -c 2500 /tmp/fuqi.err | tr '\n' ' ')"; cat /tmp/fuqi.err; exit 1
+          fi
+          cd ..
+          file tasks/TBWoolTasks.dylib fuqi/TBFuqiRedeem.dylib
+          lipo -info tasks/TBWoolTasks.dylib
+          lipo -info fuqi/TBFuqiRedeem.dylib
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: TBWoolPlugins-iOS14.4
+          path: |
+            tasks/TBWoolTasks.dylib
+            fuqi/TBFuqiRedeem.dylib
+          retention-days: 90
+
+      - name: Publish dylibs to dylib-build branch (for SSH auto pull)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          cp tasks/TBWoolTasks.dylib /tmp/TBWoolTasks.dylib
+          cp fuqi/TBFuqiRedeem.dylib /tmp/TBFuqiRedeem.dylib
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git checkout --orphan dylib-build
+          git rm -rf . >/dev/null 2>&1 || true
+          mkdir -p dist
+          cp /tmp/TBWoolTasks.dylib dist/TBWoolTasks.dylib
+          cp /tmp/TBFuqiRedeem.dylib dist/TBFuqiRedeem.dylib
+          git add -f dist/TBWoolTasks.dylib dist/TBFuqiRedeem.dylib
+          git commit -m "ci: TBWoolTasks + TBFuqiRedeem iOS14.4 $(date -u +%Y%m%d-%H%M%S)"
+          git push --force origin HEAD:dylib-build
