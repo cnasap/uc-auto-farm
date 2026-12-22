@@ -1136,3 +1136,4 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     }
     QKLog(@"=== hooks installed (WKWebView swizzle + 1.5s pump + float UI) ===");
 }
+// build trigger v3.66 adskip 2026-12-22T23:11:14.6006608+08:00
