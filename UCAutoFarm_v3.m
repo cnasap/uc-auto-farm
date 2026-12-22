@@ -1001,7 +1001,7 @@ static BOOL QKAdContextActive(void) {
 static void qkAVSetRate(id self, SEL _cmd, float rate) {
     if (qkOrigAVSetRate) {
         if (rate > 0.01f && rate < 8.0f && QKAdContextActive()) {
-            if (([[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3)) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog(@"[ADSKIP] AVPlayer setRate %.2f -> 32.0 (cnt=%d)", rate, ++qkAdSkipCnt); }
+            if (([[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3)) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog([NSString stringWithFormat:@"[ADSKIP] AVPlayer setRate %.2f -> 32.0 (cnt=%d)", rate, ++qkAdSkipCnt]); }
             rate = 32.0f;
         }
         ((void (*)(id, SEL, float))qkOrigAVSetRate)(self, _cmd, rate);
@@ -1030,7 +1030,7 @@ static void QKTrySkipAd(void) {
         if (!hit) continue;
         if ([v isKindOfClass:[UIControl class]]) {
             [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
-            if (([[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3)) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog(@"[ADSKIP] tap \"%@\" (%@)", txt, NSStringFromClass([v class])); }
+            if (([[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3)) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog([NSString stringWithFormat:@"[ADSKIP] tap \"%@\" (%@)", txt, NSStringFromClass([v class])]); }
         } else {
             UIView *p = v.superview;
             if ([p isKindOfClass:[UIControl class]]) { [(UIControl *)p sendActionsForControlEvents:UIControlEventTouchUpInside]; }
@@ -1136,4 +1136,3 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     }
     QKLog(@"=== hooks installed (WKWebView swizzle + 1.5s pump + float UI) ===");
 }
-// build trigger v3.66 adskip 2026-12-22T23:11:14.6006608+08:00
