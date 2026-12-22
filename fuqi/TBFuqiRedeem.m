@@ -99,12 +99,25 @@
 
 static void TBInjectJS(WKWebView *w) {
   if (!w || ![w isKindOfClass:[WKWebView class]]) return;
+  /* 已注入过的 webview 不重复注入，避免 didMoveToWindow 反复触发 */
+  NSNumber *done = objc_getAssociatedObject(w, "tbfq_injected");
+  if (done && done.boolValue) return;
   @try {
     [w evaluateJavaScript:TBFQ_JS completionHandler:^(id r, NSError *e) {
-      if (e) [TBFQStore log:[NSString stringWithFormat:@"inject err %@", e.localizedDescription]];
+      if (e) {
+        NSString *em = e.localizedDescription ?: @"";
+        /* WKWebView已失效=页面销毁时的正常现象，忽略不刷屏 */
+        if ([em rangeOfString:@"失效"].location == NSNotFound &&
+            [em rangeOfString:@"dealloc"].location == NSNotFound) {
+          [TBFQStore log:[NSString stringWithFormat:@"inject err %@", em]];
+        }
+      } else {
+        objc_setAssociatedObject(w, "tbfq_injected", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      }
     }];
   } @catch (NSException *e) {}
 }
+static NSString *gLastCfgJson = nil;
 static void TBRefreshConfig(void) {
   NSData *data = [NSJSONSerialization dataWithJSONObject:[TBFQStore config] options:0 error:nil];
   if (!data) return;
@@ -118,7 +131,11 @@ static void TBRefreshConfig(void) {
       }
     }
   } @catch (NSException *e) {}
-  [TBFQStore log:[NSString stringWithFormat:@"CFG %@", json]];
+  /* 日志节流：配置没变就不重复打，避免 didMoveToWindow 频繁触发刷屏 */
+  if (![json isEqualToString:gLastCfgJson]) {
+    gLastCfgJson = json;
+    [TBFQStore log:[NSString stringWithFormat:@"CFG %@", json]];
+  }
 }
 
 @implementation TBFQStore (Find)
@@ -147,7 +164,7 @@ static void TBDidMove(id self, SEL _cmd) {
 
 @interface TBFQPanel : UIView
 @property (nonatomic, strong) UILabel *status;
-@property (nonatomic, strong) UIView *expanded;
+@property (nonatomic, strong) UIView *expanded;   // 独立加到 window，非子视图
 @property (nonatomic, assign) BOOL isOpen;
 @end
 @implementation TBFQPanel
@@ -158,7 +175,6 @@ static void TBDidMove(id self, SEL _cmd) {
     self.layer.borderWidth = 1.0;
     self.layer.borderColor = [UIColor whiteColor].CGColor;
     self.userInteractionEnabled = YES;
-    self.clipsToBounds = NO;
     _status = [[UILabel alloc] initWithFrame:CGRectMake(6, 0, f.size.width - 12, f.size.height)];
     _status.textColor = [UIColor whiteColor];
     _status.font = [UIFont systemFontOfSize:10];
@@ -173,23 +189,35 @@ static void TBDidMove(id self, SEL _cmd) {
   }
   return self;
 }
+/* 拖动标题栏时，展开面板跟随移动 */
 - (void)onPan:(UIPanGestureRecognizer *)g {
-  if (self.isOpen) return;
   CGPoint p = [g translationInView:self.superview];
   CGPoint c = self.center;
   c.x += p.x; c.y += p.y;
   self.center = c;
+  if (self.expanded) {
+    CGPoint ec = self.expanded.center;
+    ec.x += p.x; ec.y += p.y;
+    self.expanded.center = ec;
+  }
   [g setTranslation:CGPointZero inView:self.superview];
 }
 - (void)onTapTitle {
   self.isOpen = !self.isOpen;
-  if (self.isOpen) [self buildPanel];
-  else { [self.expanded removeFromSuperview]; self.expanded = nil; }
+  if (self.isOpen) {
+    [self buildPanel];
+  } else {
+    [self.expanded removeFromSuperview];
+    self.expanded = nil;
+  }
   [self refresh];
 }
 - (void)buildPanel {
   CGFloat w = 190;
-  UIView *p = [[UIView alloc] initWithFrame:CGRectMake(self.frame.size.width - w, self.frame.size.height + 4, w, 208)];
+  /* 关键修复：面板直接加到 window，不嵌套进 124x26 的标题栏（否则超出 bounds 不接收触摸） */
+  UIWindow *win = self.window ?: [UIApplication sharedApplication].keyWindow;
+  CGRect base = [self convertRect:self.bounds toView:win];
+  UIView *p = [[UIView alloc] initWithFrame:CGRectMake(base.origin.x, CGRectGetMaxY(base) + 4, w, 208)];
   p.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.82];
   p.layer.cornerRadius = 10;
   p.layer.borderWidth = 0.5;
@@ -223,8 +251,22 @@ static void TBDidMove(id self, SEL _cmd) {
   tip.font = [UIFont systemFontOfSize:10];
   tip.numberOfLines = 2;
   [p addSubview:tip];
-  [self addSubview:p];
+  /* 面板本身也可拖动：给整块面板加 pan */
+  UIPanGestureRecognizer *ppan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPanelPan:)];
+  [p addGestureRecognizer:ppan];
+  [win addSubview:p];
   self.expanded = p;
+}
+- (void)onPanelPan:(UIPanGestureRecognizer *)g {
+  CGPoint p = [g translationInView:g.view.superview];
+  CGPoint c = g.view.center;
+  c.x += p.x; c.y += p.y;
+  g.view.center = c;
+  /* 标题栏跟随面板 */
+  CGPoint tc = self.center;
+  tc.x += p.x; tc.y += p.y;
+  self.center = tc;
+  [g setTranslation:CGPointZero inView:g.view.superview];
 }
 - (void)onSwitch:(UISwitch *)sw {
   NSString *key = objc_getAssociatedObject(sw, "tbfq_key");
