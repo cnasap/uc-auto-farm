@@ -30,6 +30,13 @@
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 
 static NSString *QKLogPath(void) {
     static NSString *p = nil; static dispatch_once_t once;
@@ -70,6 +77,75 @@ static void QKLog(NSString *msg) {
         if (f) { fwrite([line UTF8String], 1, [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding], f); fclose(f); }
     }
     NSLog(@"[QKAutoFarm] %@", msg);
+}
+
+// === 调试日志自动回传：增量 TCP 推送到电脑 192.168.3.200:18082 ===
+static long long qkRelayOff = 0;
+static dispatch_source_t qkRelayTimer = nil;
+static void qkRelaySync(void) {
+    @autoreleasepool {
+        FILE *f = fopen([QKLogPath() UTF8String], "rb");
+        if (!f) return;
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        if (sz < qkRelayOff) qkRelayOff = 0;
+        if (sz <= qkRelayOff) { fclose(f); return; }
+        long from = qkRelayOff;
+        long maxChunk = 256L*1024;
+        if (sz - from > maxChunk) from = sz - maxChunk;
+        fseek(f, from, SEEK_SET);
+        size_t want = (size_t)(sz - from);
+        char *buf = (char *)malloc(want + 8);
+        if (!buf) { fclose(f); return; }
+        size_t rd = fread(buf, 1, want, f);
+        fclose(f);
+        if (rd == 0) { free(buf); return; }
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) { free(buf); return; }
+        int flags = fcntl(fd, F_GETFL, 0);
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(18082);
+        sa.sin_addr.s_addr = inet_addr("192.168.3.200");
+        int cr = connect(fd, (struct sockaddr *)&sa, sizeof(sa));
+        BOOL ok = (cr == 0);
+        if (!ok && errno == EINPROGRESS) {
+            fd_set wf; FD_ZERO(&wf); FD_SET(fd, &wf);
+            struct timeval ct = {2, 0};
+            if (select(fd + 1, NULL, &wf, NULL, &ct) > 0) {
+                int soerr = 0; socklen_t sl = sizeof(soerr);
+                getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl);
+                ok = (soerr == 0);
+            }
+        }
+        if (ok) {
+            fcntl(fd, F_SETFL, flags);
+            struct timeval stv = {2, 0};
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof(stv));
+            size_t sent = 0;
+            while (sent < rd) {
+                ssize_t n = send(fd, buf + sent, rd - sent, 0);
+                if (n <= 0) { ok = NO; break; }
+                sent += (size_t)n;
+            }
+        }
+        close(fd);
+        free(buf);
+        if (ok) qkRelayOff = (long long)(from + (long)rd);
+    }
+}
+static void qkRelayStart(void) {
+    if (qkRelayTimer) return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDictionary *at = [fm attributesOfItemAtPath:QKLogPath() error:nil];
+    qkRelayOff = at ? [[at objectForKey:NSFileSize] longLongValue] : 0;
+    dispatch_queue_t q = dispatch_queue_create("qkaf.logrelay", DISPATCH_QUEUE_SERIAL);
+    qkRelayTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(qkRelayTimer, dispatch_time(DISPATCH_TIME_NOW, 4ull*NSEC_PER_SEC), 6ull*NSEC_PER_SEC, 1ull*NSEC_PER_SEC);
+    dispatch_source_set_event_handler(qkRelayTimer, ^{ qkRelaySync(); });
+    dispatch_resume(qkRelayTimer);
 }
 
 static NSHashTable *qkWebViews = nil;
@@ -749,6 +825,7 @@ __attribute__((constructor)) static void QKAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_enabled"] == nil) qkafEnabled = YES;
     else qkafEnabled = [ud boolForKey:@"qkaf_enabled"];
     QKLog([NSString stringWithFormat:@"=== QKAutoFarm v6.10 loaded | enabled=%d ===", qkafEnabled]);
+    qkRelayStart();
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
