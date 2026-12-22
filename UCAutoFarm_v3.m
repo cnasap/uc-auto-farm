@@ -40,26 +40,35 @@ static NSString *QKLogPath(void) {
     return p;
 }
 static void QKLog(NSString *msg) {
-    static long long qkLogChecked = 0;
-    if (!qkLogChecked) {
-        qkLogChecked = 1;
-        NSFileManager *fm = [NSFileManager defaultManager];
-        NSString *lp = QKLogPath();
-        NSDictionary *at = [fm attributesOfItemAtPath:lp error:nil];
-        if (at && [[at objectForKey:NSFileSize] longLongValue] > 4LL*1024*1024) {
-            NSString *oldp = [lp stringByAppendingString:@".old"];
-            [fm removeItemAtPath:oldp error:nil];
-            if ([fm moveItemAtPath:lp toPath:oldp error:nil]) {
-                NSString *rl = [NSString stringWithFormat:@"%@ === LOG rotated (>4MB) old -> %@ ===\n", [NSDate date], [oldp lastPathComponent]];
-                FILE *rf = fopen([lp UTF8String], "a+");
-                if (rf) { fwrite([rl UTF8String], 1, [rl lengthOfBytesUsingEncoding:NSUTF8StringEncoding], rf); fclose(rf); }
-            }
-        }
-    }
     NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
     const char *path = [QKLogPath() UTF8String];
     FILE *f = fopen(path, "a+");
-    if (f) { fwrite([line UTF8String], 1, [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding], f); fclose(f); }
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        if (sz > 8L*1024*1024) {
+            long keep = 3L*1024*1024;
+            fseek(f, sz - keep, SEEK_SET);
+            char *buf = (char *)malloc((size_t)keep + 1);
+            size_t rd = buf ? fread(buf, 1, (size_t)keep, f) : 0;
+            fclose(f); f = NULL;
+            if (buf && rd > 0) {
+                size_t st = 0;
+                while (st < rd && buf[st] != '\n') st++;
+                if (st < rd) st++;
+                FILE *w = fopen(path, "w");
+                if (w) {
+                    if (rd > st) fwrite(buf + st, 1, rd - st, w);
+                    NSString *mk = [NSString stringWithFormat:@"%@ === LOG capped (>8MB): kept last 3MB, older lines dropped ===\n", [NSDate date]];
+                    fwrite([mk UTF8String], 1, [mk lengthOfBytesUsingEncoding:NSUTF8StringEncoding], w);
+                    fclose(w);
+                }
+            }
+            if (buf) free(buf);
+            f = fopen(path, "a+");
+        }
+        if (f) { fwrite([line UTF8String], 1, [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding], f); fclose(f); }
+    }
     NSLog(@"[UCAutoFarm] %@", msg);
 }
 
@@ -323,7 +332,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.60';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.61';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -673,7 +682,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafUI=function(){try{\n"
     @"if(isCoin()){\n"
     @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'[关]':'[开]');\n"
-    @"var cs='夸克金币 v3.60 '+en+'\\n';\n"
+    @"var cs='夸克金币 v3.61 '+en+'\\n';\n"
     @"cs+='风控: '+riskUI()+'\\n';\n"
     @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
     @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
@@ -693,7 +702,7 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"if(!isFarm()){return '';}\n"
     @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
-    @"var s='UC农场 v3.60 肥'+(window.__qkafFarm===0?'关':'开')+'/元'+(window.__qkafCoin===0?'关':'开')+'\\n';\n"
+    @"var s='UC农场 v3.61 肥'+(window.__qkafFarm===0?'关':'开')+'/元'+(window.__qkafCoin===0?'关':'开')+'\\n';\n"
     @"s+='风控: '+riskUI()+'\\n';\n"
     @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
     @"s+='已用时间: '+fmtDur(Date.now()-(A.t0||Date.now()))+'  当前阶段耗时: '+fmtDur(Date.now()-(A.phaseAt||Date.now()))+'\\n';\n"
@@ -731,7 +740,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}try{window.__qkafFarm=(lsGet('ucaf_off_farm','0')==='1')?0:1;window.__qkafCoin=(lsGet('ucaf_off_coin','0')==='1')?0:1;window.__qkafEnabled=(window.__qkafFarm||window.__qkafCoin)?1:0;}catch(e){}P('UCAutoFarm v3.60 JS installed');\n"
+    @"try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}try{window.__qkafFarm=(lsGet('ucaf_off_farm','0')==='1')?0:1;window.__qkafCoin=(lsGet('ucaf_off_coin','0')==='1')?0:1;window.__qkafEnabled=(window.__qkafFarm||window.__qkafCoin)?1:0;}catch(e){}P('UCAutoFarm v3.61 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -802,7 +811,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.60 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.61 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
