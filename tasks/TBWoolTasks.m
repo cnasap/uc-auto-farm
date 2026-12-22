@@ -194,7 +194,8 @@ static void TBWGPumpOnce(BOOL manual);
 @interface TBWGFloatView : UIView
 @property (nonatomic, strong) UIView *collapsed;
 @property (nonatomic, strong) UILabel *statusLabel;
-@property (nonatomic, strong) UIView *panelWrap;      // 独立加到 window，非标题栏子视图
+@property (nonatomic, strong) UIView *panelWrap;      // 独立加到 window，非按钮子视图
+@property (nonatomic, strong) UIView *backdrop;       // 展开时全屏透明遮罩，点任意处即关闭
 @property (nonatomic, strong) UIScrollView *panel;
 @property (nonatomic, strong) UILabel *detailLabel;
 @property (nonatomic, assign) BOOL expanded;
@@ -202,6 +203,7 @@ static void TBWGPumpOnce(BOOL manual);
 - (void)buildPanel;
 - (UIView *)panelHost;
 - (void)positionPanel;
+- (void)closePanel;
 - (void)onPanelPan:(UIPanGestureRecognizer *)g;
 @end
 
@@ -226,22 +228,25 @@ static void TBWGRefreshConfig(void);
   }
   return self;
 }
+/* AntForestPort 风格：46x46 半透明小圆按钮，不遮挡页面；可拖、贴边吸附、位置持久化 */
 - (void)buildCollapsed {
-  CGFloat w = 204, h = 34;
-  self.collapsed = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, h)];
-  self.collapsed.backgroundColor = [[UIColor colorWithRed:0.10 green:0.12 blue:0.16 alpha:1.0] colorWithAlphaComponent:0.88];
-  self.collapsed.layer.cornerRadius = 17;
-  self.collapsed.layer.borderWidth = 1;
-  self.collapsed.layer.borderColor = [UIColor colorWithRed:0.30 green:0.72 blue:0.52 alpha:0.8].CGColor;
-  self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 4, w - 20, h - 8)];
+  CGFloat d = 46;
+  self.collapsed = [[UIView alloc] initWithFrame:CGRectMake(0, 0, d, d)];
+  self.collapsed.backgroundColor = [[UIColor colorWithRed:0.10 green:0.12 blue:0.16 alpha:1.0] colorWithAlphaComponent:0.82];
+  self.collapsed.layer.cornerRadius = d / 2;
+  self.collapsed.layer.borderWidth = 1.5;
+  self.collapsed.layer.borderColor = [UIColor colorWithRed:0.60 green:0.62 blue:0.66 alpha:0.7].CGColor;
+  self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, d, d)];
+  self.statusLabel.text = @"TB";
   self.statusLabel.textColor = [UIColor whiteColor];
-  self.statusLabel.font = [UIFont boldSystemFontOfSize:11];
-  self.statusLabel.text = @"TBWoolGuard ...";
+  self.statusLabel.font = [UIFont boldSystemFontOfSize:14];
+  self.statusLabel.textAlignment = NSTextAlignmentCenter;
+  self.statusLabel.userInteractionEnabled = NO;
   [self.collapsed addSubview:self.statusLabel];
   [self addSubview:self.collapsed];
-  self.frame = CGRectMake(self.frame.origin.x, self.frame.origin.y, w, h);
+  self.frame = CGRectMake(self.frame.origin.x, self.frame.origin.y, d, d);
 }
-/* 面板容器挂在 window 的 rootView 上，标题栏只有 204x34，绝不能把 290x430 的面板塞进去 */
+/* 面板容器挂在 window 的 rootView 上，46x46 小按钮绝不能把 290x430 的面板塞进去 */
 - (UIView *)panelHost {
   UIWindow *win = tbwgWindow ?: [UIApplication sharedApplication].keyWindow;
   return win.rootViewController.view ?: win;
@@ -251,9 +256,12 @@ static void TBWGRefreshConfig(void);
   UIView *host = [self panelHost];
   CGRect base = [self convertRect:self.bounds toView:host];
   CGSize sz = self.panelWrap.frame.size;
-  CGFloat x = base.origin.x + base.size.width - sz.width;
-  x = MAX(6, MIN(host.bounds.size.width - sz.width - 6, x));
-  CGFloat y = CGRectGetMaxY(base) + 6;
+  CGFloat sw = host.bounds.size.width;
+  /* 贴左→面板在右侧展开，贴右→面板在左侧展开，避免挡住小按钮 */
+  CGFloat x = (base.origin.x + base.size.width / 2 < sw / 2)
+      ? CGRectGetMaxX(base) + 6 : base.origin.x - sz.width - 6;
+  x = MAX(6, MIN(sw - sz.width - 6, x));
+  CGFloat y = base.origin.y;
   y = MAX(6, MIN(host.bounds.size.height - sz.height - 6, y));
   self.panelWrap.frame = CGRectMake(x, y, sz.width, sz.height);
 }
@@ -267,6 +275,13 @@ static void TBWGRefreshConfig(void);
   self.panelWrap.layer.borderWidth = 1;
   self.panelWrap.layer.borderColor = [UIColor colorWithRed:0.30 green:0.72 blue:0.52 alpha:0.7].CGColor;
   self.panelWrap.clipsToBounds = YES;
+  /* 展开时铺一层极淡遮罩：点面板外任意处即关闭，不用再找收起按钮 */
+  self.backdrop = [[UIView alloc] initWithFrame:host.bounds];
+  self.backdrop.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.12];
+  self.backdrop.hidden = YES;
+  UITapGestureRecognizer *btap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closePanel)];
+  [self.backdrop addGestureRecognizer:btap];
+  [host addSubview:self.backdrop];
   UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 26)];
   handle.backgroundColor = [UIColor clearColor];
   UILabel *grip = [[UILabel alloc] initWithFrame:CGRectMake(0, 2, w, 20)];
@@ -277,6 +292,13 @@ static void TBWGRefreshConfig(void);
   [handle addSubview:grip];
   UIPanGestureRecognizer *ppan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPanelPan:)];
   [handle addGestureRecognizer:ppan];
+  UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+  close.frame = CGRectMake(w - 38, 0, 34, 26);
+  [close setTitle:@"×" forState:UIControlStateNormal];
+  [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+  close.titleLabel.font = [UIFont boldSystemFontOfSize:20];
+  [close addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
+  [handle addSubview:close];
   self.panel = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 26, w, h - 26)];
   self.panel.backgroundColor = [UIColor clearColor];
 
@@ -287,11 +309,11 @@ static void TBWGRefreshConfig(void);
   title.font = [UIFont boldSystemFontOfSize:13];
   [self.panel addSubview:title]; y += 30;
 
-  self.detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 40)];
+  self.detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 56)];
   self.detailLabel.textColor = [UIColor lightGrayColor];
   self.detailLabel.font = [UIFont systemFontOfSize:11];
-  self.detailLabel.numberOfLines = 2;
-  [self.panel addSubview:self.detailLabel]; y += 46;
+  self.detailLabel.numberOfLines = 3;
+  [self.panel addSubview:self.detailLabel]; y += 62;
 
   NSArray *items = @[
     @{@"key": @"enabled", @"label": @"总开关（默认关）"},
@@ -360,7 +382,7 @@ static void TBWGRefreshConfig(void);
   [self positionPanel];
 }
 - (void)refresh {
-  self.statusLabel.text = [TBWGStore statusText];
+  self.statusLabel.text = @"TB";
   NSDictionary *st = [[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@stats", TBWT_PRE]];
   NSInteger cool = [TBWGStore num:@"coolUntil" def:0];
   NSInteger left = cool > (NSInteger)[[NSDate date] timeIntervalSince1970]
@@ -369,8 +391,8 @@ static void TBWGRefreshConfig(void);
   NSInteger ok = [st[@"success"] integerValue];
   NSInteger fails = [st[@"fail"] integerValue];
   NSInteger bans = [[[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@sceneBan", TBWT_PRE]] count];
-  NSString *base = [NSString stringWithFormat:@"确认成功 %ld 未确认 %ld 场景黑名单 %ld\nL1降权停场景 / L2空列表停30分 / L3功能限制停24h",
-                    (long)ok, (long)fails, (long)bans];
+  NSString *base = [NSString stringWithFormat:@"%@\n确认成功 %ld 未确认 %ld 场景黑名单 %ld",
+                    [TBWGStore statusText], (long)ok, (long)fails, (long)bans];
   if ([TBWGStore flag:@"punishLock" def:NO]) {
     self.detailLabel.text = [NSString stringWithFormat:@"账号级功能限制(L3)已锁：%@\n静默24-72h，仅人工确认后解锁，勿硬刷", reason ?: @"PUNISH"];
   } else if (left > 0) {
@@ -383,10 +405,21 @@ static void TBWGRefreshConfig(void);
       : [UIColor colorWithRed:0.60 green:0.62 blue:0.66 alpha:0.7];
   self.collapsed.layer.borderColor = border.CGColor;
 }
+- (void)closePanel {
+  self.expanded = NO;
+  self.panelWrap.hidden = YES;
+  self.backdrop.hidden = YES;
+  [self refresh];
+}
 - (void)onTap {
-  self.expanded = !self.expanded;
-  if (self.expanded) [self positionPanel];
-  self.panelWrap.hidden = !self.expanded;
+  if (self.expanded) { [self closePanel]; return; }
+  self.expanded = YES;
+  [self positionPanel];
+  self.panelWrap.hidden = NO;
+  self.backdrop.hidden = NO;
+  UIView *host = [self panelHost];
+  [host bringSubviewToFront:self.panelWrap];
+  [host bringSubviewToFront:self];
   [self refresh];
 }
 - (void)onPan:(UIPanGestureRecognizer *)g {
@@ -394,8 +427,10 @@ static void TBWGRefreshConfig(void);
   CGPoint p = [g translationInView:self.superview];
   CGPoint c = self.center;
   c.x += p.x; c.y += p.y;
-  c.x = MAX(90, MIN([UIScreen mainScreen].bounds.size.width - 90, c.x));
-  c.y = MAX(40, MIN([UIScreen mainScreen].bounds.size.height - 40, c.y));
+  CGFloat r = self.bounds.size.width / 2;
+  CGSize scr = [UIScreen mainScreen].bounds.size;
+  c.x = MAX(r + 4, MIN(scr.width - r - 4, c.x));
+  c.y = MAX(r + 40, MIN(scr.height - r - 40, c.y));
   self.center = c;
   if (self.panelWrap && !self.panelWrap.hidden) {
     CGPoint wc = self.panelWrap.center;
@@ -403,6 +438,20 @@ static void TBWGRefreshConfig(void);
     self.panelWrap.center = wc;
   }
   [g setTranslation:CGPointMake(0, 0) inView:self.superview];
+  if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+    CGFloat x = (self.center.x < scr.width / 2) ? r + 4 : scr.width - r - 4;
+    CGFloat y = self.center.y;
+    [UIView animateWithDuration:0.18 animations:^{ self.center = CGPointMake(x, y); }];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setDouble:(double)x forKey:[NSString stringWithFormat:@"%@btnX", TBWT_PRE]];
+    [ud setDouble:(double)y forKey:[NSString stringWithFormat:@"%@btnY", TBWT_PRE]];
+    [ud synchronize];
+    if (self.expanded) {
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self positionPanel];
+      });
+    }
+  }
 }
 - (void)onPanelPan:(UIPanGestureRecognizer *)g {
   CGPoint p = [g translationInView:g.view.superview];
@@ -447,13 +496,12 @@ static void TBWGRefreshConfig(void);
     [d removeObjectForKey:[NSString stringWithFormat:@"%@riskLevel", TBWT_PRE]];
     [d synchronize];
     [TBWGStore log:@"COOLDOWN / L3 LOCK cleared by user (confirm 24-72h rest first)"];
-    TBWGAdminJS(@"window.__tbwgClearCooldown&&window.__tbwgClearCooldown()");
+    TBWGAdminJS(@"window.__tbwtClearCooldown&&window.__tbwtClearCooldown()");
     [self refresh];
   } else if (b.tag == 702) {
     [TBWGStore clearLog];
   } else if (b.tag == 703) {
-    self.expanded = NO;
-    self.panelWrap.hidden = YES;
+    [self closePanel];
   }
 }
 @end
@@ -485,7 +533,12 @@ static void TBWGEnsureWindow(void) {
   UIViewController *vc = [[UIViewController alloc] init];
   vc.view.backgroundColor = [UIColor clearColor];
   tbwgWindow.rootViewController = vc;
-  tbwgFloat = [[TBWGFloatView alloc] initWithFrame:CGRectMake(b.size.width - 214, 140, 204, 34)];
+  NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+  CGFloat cx = [ud doubleForKey:[NSString stringWithFormat:@"%@btnX", TBWT_PRE]];
+  CGFloat cy = [ud doubleForKey:[NSString stringWithFormat:@"%@btnY", TBWT_PRE]];
+  if (cx <= 0) cx = b.size.width - 23 - 10;
+  if (cy <= 0) cy = 160;
+  tbwgFloat = [[TBWGFloatView alloc] initWithFrame:CGRectMake(cx - 23, cy - 23, 46, 46)];
   [vc.view addSubview:tbwgFloat];
   [tbwgFloat buildPanel];   /* 加入视图层级后才能正确换算面板坐标 */
   tbwgWindow.hidden = NO;
@@ -515,7 +568,7 @@ static void TBWGRefreshConfig(void) {
   NSData *data = [NSJSONSerialization dataWithJSONObject:[TBWGStore config] options:0 error:&err];
   if (err || !data) return;
   NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-  NSString *js = [NSString stringWithFormat:@"window.__tbwgSetConfig&&window.__tbwgSetConfig(%@)", json];
+  NSString *js = [NSString stringWithFormat:@"window.__tbwtSetConfig&&window.__tbwtSetConfig(%@)", json];
   TBWGAdminJS(js);
 }
 
@@ -525,7 +578,7 @@ static void TBWGDrain(void) {
   @synchronized (tbwgWebs) { arr = [tbwgWebs allObjects]; }
   for (WKWebView *w in arr) {
     @try {
-      [w evaluateJavaScript:@"window.__tbwgDrain?window.__tbwgDrain():''" completionHandler:^(id ret, NSError *err) {
+      [w evaluateJavaScript:@"window.__tbwtDrain?window.__tbwtDrain():''" completionHandler:^(id ret, NSError *err) {
         if (err || ![ret isKindOfClass:[NSString class]] || [ret length] < 4) return;
         NSData *d = [ret dataUsingEncoding:NSUTF8StringEncoding];
         NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
@@ -543,7 +596,7 @@ static void TBWGPumpOnce(BOOL manual) {
   @synchronized (tbwgWebs) { arr = [tbwgWebs allObjects]; }
   for (WKWebView *w in arr) {
     @try {
-      [w evaluateJavaScript:@"window.__tbwgInstalled?1:0" completionHandler:^(id ret, NSError *err) {
+      [w evaluateJavaScript:@"window.__tbwtInstalled?1:0" completionHandler:^(id ret, NSError *err) {
         if (err || ![ret respondsToSelector:@selector(boolValue)] || ![ret boolValue]) {
           @try { [w evaluateJavaScript:TBWT_JS completionHandler:^(id r2, NSError *e2) {
             if (e2) {
@@ -556,12 +609,12 @@ static void TBWGPumpOnce(BOOL manual) {
             } else {
               TBWGRefreshConfig();
               if (manual) {
-                @try { [w evaluateJavaScript:@"window.__tbwgManual&&window.__tbwgManual()" completionHandler:nil]; } @catch (NSException *e3) {}
+                @try { [w evaluateJavaScript:@"window.__tbwtManual&&window.__tbwtManual()" completionHandler:nil]; } @catch (NSException *e3) {}
               }
             }
           }]; } @catch (NSException *e) {}
         } else if (manual) {
-          @try { [w evaluateJavaScript:@"window.__tbwgManual&&window.__tbwgManual()" completionHandler:nil]; } @catch (NSException *e) {}
+          @try { [w evaluateJavaScript:@"window.__tbwtManual&&window.__tbwtManual()" completionHandler:nil]; } @catch (NSException *e) {}
         }
       }];
     } @catch (NSException *e) {}

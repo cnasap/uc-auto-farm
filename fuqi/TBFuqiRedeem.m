@@ -165,22 +165,28 @@ static void TBDidMove(id self, SEL _cmd) {
 @interface TBFQPanel : UIView
 @property (nonatomic, strong) UILabel *status;
 @property (nonatomic, strong) UIView *expanded;   // 独立加到 window，非子视图
+@property (nonatomic, strong) UIView *backdrop;   // 展开时全屏遮罩，点任意处关闭
 @property (nonatomic, assign) BOOL isOpen;
+- (void)closePanel;
 @end
 @implementation TBFQPanel
 - (instancetype)initWithFrame:(CGRect)f {
   if (self = [super initWithFrame:f]) {
-    self.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.72];
-    self.layer.cornerRadius = 8;
-    self.layer.borderWidth = 1.0;
+    /* 与 TBWoolTasks 一致：46x46 半透明小圆按钮，不遮挡页面 */
+    CGFloat d = 46;
+    self.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.78];
+    self.layer.cornerRadius = d / 2;
+    self.layer.borderWidth = 1.5;
     self.layer.borderColor = [UIColor whiteColor].CGColor;
     self.userInteractionEnabled = YES;
-    _status = [[UILabel alloc] initWithFrame:CGRectMake(6, 0, f.size.width - 12, f.size.height)];
+    _status = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, d, d)];
+    _status.text = @"福";
     _status.textColor = [UIColor whiteColor];
-    _status.font = [UIFont systemFontOfSize:10];
+    _status.font = [UIFont boldSystemFontOfSize:16];
     _status.textAlignment = NSTextAlignmentCenter;
     _status.userInteractionEnabled = NO;
     [self addSubview:_status];
+    self.frame = CGRectMake(f.origin.x, f.origin.y, d, d);
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTapTitle)];
     [self addGestureRecognizer:tap];
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
@@ -189,11 +195,15 @@ static void TBDidMove(id self, SEL _cmd) {
   }
   return self;
 }
-/* 拖动标题栏时，展开面板跟随移动 */
+/* 拖动小圆按钮，展开面板跟随；松手贴边吸附并记住位置 */
 - (void)onPan:(UIPanGestureRecognizer *)g {
   CGPoint p = [g translationInView:self.superview];
   CGPoint c = self.center;
   c.x += p.x; c.y += p.y;
+  CGFloat r = self.bounds.size.width / 2;
+  CGSize scr = [UIScreen mainScreen].bounds.size;
+  c.x = MAX(r + 4, MIN(scr.width - r - 4, c.x));
+  c.y = MAX(r + 40, MIN(scr.height - r - 40, c.y));
   self.center = c;
   if (self.expanded) {
     CGPoint ec = self.expanded.center;
@@ -201,27 +211,70 @@ static void TBDidMove(id self, SEL _cmd) {
     self.expanded.center = ec;
   }
   [g setTranslation:CGPointZero inView:self.superview];
+  if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+    CGFloat x = (self.center.x < scr.width / 2) ? r + 4 : scr.width - r - 4;
+    CGFloat y = self.center.y;
+    [UIView animateWithDuration:0.18 animations:^{ self.center = CGPointMake(x, y); }];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setDouble:(double)x forKey:[TBFQStore k:@"btnX"]];
+    [ud setDouble:(double)y forKey:[TBFQStore k:@"btnY"]];
+    [ud synchronize];
+  }
+}
+- (void)closePanel {
+  self.isOpen = NO;
+  [self.expanded removeFromSuperview];
+  self.expanded = nil;
+  [self.backdrop removeFromSuperview];
+  self.backdrop = nil;
+  [self refresh];
 }
 - (void)onTapTitle {
-  self.isOpen = !self.isOpen;
-  if (self.isOpen) {
-    [self buildPanel];
-  } else {
-    [self.expanded removeFromSuperview];
-    self.expanded = nil;
-  }
+  if (self.isOpen) { [self closePanel]; return; }
+  self.isOpen = YES;
+  [self buildPanel];
   [self refresh];
 }
 - (void)buildPanel {
-  CGFloat w = 190;
-  /* 关键修复：面板直接加到 window，不嵌套进 124x26 的标题栏（否则超出 bounds 不接收触摸） */
+  CGFloat w = 190, hh = 254;
+  /* 面板挂 window，不嵌进 46x46 小按钮；贴左向右展开、贴右向左展开 */
   UIWindow *win = self.window ?: [UIApplication sharedApplication].keyWindow;
-  CGRect base = [self convertRect:self.bounds toView:win];
-  UIView *p = [[UIView alloc] initWithFrame:CGRectMake(base.origin.x, CGRectGetMaxY(base) + 4, w, 208)];
+  UIView *host = win.rootViewController.view ?: win;
+  CGRect base = [self convertRect:self.bounds toView:host];
+  CGFloat x = (base.origin.x + base.size.width / 2 < host.bounds.size.width / 2)
+      ? CGRectGetMaxX(base) + 6 : base.origin.x - w - 6;
+  x = MAX(6, MIN(host.bounds.size.width - w - 6, x));
+  CGFloat y = base.origin.y;
+  y = MAX(6, MIN(host.bounds.size.height - hh - 6, y));
+  UIView *p = [[UIView alloc] initWithFrame:CGRectMake(x, y, w, hh)];
   p.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.82];
   p.layer.cornerRadius = 10;
   p.layer.borderWidth = 0.5;
   p.layer.borderColor = [UIColor whiteColor].CGColor;
+  /* 点面板外任意处关闭 */
+  self.backdrop = [[UIView alloc] initWithFrame:host.bounds];
+  self.backdrop.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.12];
+  UITapGestureRecognizer *btap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closePanel)];
+  [self.backdrop addGestureRecognizer:btap];
+  [host addSubview:self.backdrop];
+  UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 26)];
+  handle.backgroundColor = [UIColor clearColor];
+  UILabel *grip = [[UILabel alloc] initWithFrame:CGRectMake(0, 2, w - 40, 20)];
+  grip.text = @"≡  拖动此处移动";
+  grip.textAlignment = NSTextAlignmentCenter;
+  grip.textColor = [UIColor lightGrayColor];
+  grip.font = [UIFont systemFontOfSize:10];
+  [handle addSubview:grip];
+  UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+  close.frame = CGRectMake(w - 38, 0, 34, 26);
+  [close setTitle:@"×" forState:UIControlStateNormal];
+  [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+  close.titleLabel.font = [UIFont boldSystemFontOfSize:20];
+  [close addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
+  [handle addSubview:close];
+  UIPanGestureRecognizer *ppan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPanelPan:)];
+  [handle addGestureRecognizer:ppan];
+  [p addSubview:handle];
   NSArray *items = @[
     @{@"key": @"enabled", @"label": @"总开关（抢兑启停）"},
     @{@"key": @"capture", @"label": @"票据回传(阳光/农场)"},
@@ -229,44 +282,45 @@ static void TBDidMove(id self, SEL _cmd) {
     @{@"key": @"t10",  @"label": @"10 元档"},
     @{@"key": @"t5",   @"label": @"5 元档"},
   ];
-  CGFloat y = 8;
+  CGFloat yy = 32;
   for (NSDictionary *it in items) {
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(10, y, w - 74, 26)];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(10, yy, w - 74, 26)];
     l.text = it[@"label"];
     l.textColor = [UIColor whiteColor];
     l.font = [UIFont systemFontOfSize:12];
     [p addSubview:l];
-    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 62, y, 51, 26)];
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 62, yy, 51, 26)];
     BOOL def = [it[@"key"] isEqualToString:@"t5"] || [it[@"key"] isEqualToString:@"t10"] || [it[@"key"] isEqualToString:@"t100"];
     sw.on = [TBFQStore flag:it[@"key"] def:def];
     sw.tag = [it[@"key"] hash] & 0xFFFF;
     objc_setAssociatedObject(sw, "tbfq_key", it[@"key"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [sw addTarget:self action:@selector(onSwitch:) forControlEvents:UIControlEventValueChanged];
     [p addSubview:sw];
-    y += 32;
+    yy += 32;
   }
-  UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, y + 2, w - 20, 34)];
-  tip.text = @"每账号每档每天仅抢1次,成功即停\n需要抢才开总开关,不用就关";
+  UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, yy + 2, w - 20, 48)];
+  tip.text = [NSString stringWithFormat:@"%@\n每账号每档每天仅抢1次,成功即停\n需要抢才开总开关,不用就关", [TBFQStore statusText]];
   tip.textColor = [UIColor lightGrayColor];
   tip.font = [UIFont systemFontOfSize:10];
-  tip.numberOfLines = 2;
+  tip.numberOfLines = 3;
   [p addSubview:tip];
-  /* 面板本身也可拖动：给整块面板加 pan */
-  UIPanGestureRecognizer *ppan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPanelPan:)];
-  [p addGestureRecognizer:ppan];
-  [win addSubview:p];
+  [host addSubview:p];
+  [host bringSubviewToFront:p];
+  if (self.superview == host) [host bringSubviewToFront:self];
   self.expanded = p;
 }
 - (void)onPanelPan:(UIPanGestureRecognizer *)g {
-  CGPoint p = [g translationInView:g.view.superview];
-  CGPoint c = g.view.center;
+  UIView *panel = self.expanded;
+  if (!panel) return;
+  CGPoint p = [g translationInView:panel.superview];
+  CGPoint c = panel.center;
   c.x += p.x; c.y += p.y;
-  g.view.center = c;
-  /* 标题栏跟随面板 */
+  panel.center = c;
+  /* 小圆按钮跟随面板 */
   CGPoint tc = self.center;
   tc.x += p.x; tc.y += p.y;
   self.center = tc;
-  [g setTranslation:CGPointZero inView:g.view.superview];
+  [g setTranslation:CGPointZero inView:panel.superview];
 }
 - (void)onSwitch:(UISwitch *)sw {
   NSString *key = objc_getAssociatedObject(sw, "tbfq_key");
@@ -277,14 +331,44 @@ static void TBDidMove(id self, SEL _cmd) {
   [self refresh];
 }
 - (void)refresh {
-  self.status.text = [TBFQStore statusText];
+  self.status.text = @"福";
   BOOL en = [TBFQStore flag:@"enabled" def:NO];
   self.layer.borderColor = en ? [UIColor colorWithRed:0.95 green:0.3 blue:0.3 alpha:0.9].CGColor
                               : [UIColor whiteColor].CGColor;
+  self.status.textColor = en ? [UIColor colorWithRed:1.0 green:0.72 blue:0.72 alpha:1.0] : [UIColor whiteColor];
 }
 @end
 
 static TBFQPanel *fqFloat;
+
+/* 把 JS 侧的点击/兑换/风控日志与统计回传 tbfuqi.log；缺了它日志只会看到 CFG */
+static void TBDrain(void) {
+  @try {
+    for (UIWindow *win in [UIApplication sharedApplication].windows) {
+      for (UIView *v in win.subviews) {
+        WKWebView *wv = [TBFQStore findWebViewIn:v];
+        if (!wv) continue;
+        [wv evaluateJavaScript:@"window.__tbfqDrain?window.__tbfqDrain():''" completionHandler:^(id ret, NSError *e) {
+          if (e || ![ret isKindOfClass:[NSString class]] || [ret length] < 4) return;
+          NSDictionary *o = [NSJSONSerialization JSONObjectWithData:[ret dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+          if (![o isKindOfClass:[NSDictionary class]]) return;
+          NSArray *lines = o[@"log"];
+          if ([lines isKindOfClass:[NSArray class]]) {
+            for (id l in lines) if ([l isKindOfClass:[NSString class]]) {
+              [TBFQStore log:[@"JS>> " stringByAppendingString:l]];
+            }
+          }
+          NSDictionary *st = o[@"stats"];
+          NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+          if ([st isKindOfClass:[NSDictionary class]]) [ud setObject:st forKey:[TBFQStore k:@"stats"]];
+          NSString *ui = o[@"ui"];
+          if ([ui isKindOfClass:[NSString class]]) [ud setObject:ui forKey:[TBFQStore k:@"ui"]];
+          dispatch_async(dispatch_get_main_queue(), ^{ [fqFloat refresh]; });
+        }];
+      }
+    }
+  } @catch (NSException *e) {}
+}
 
 #pragma mark - Plugin entry
 
@@ -306,9 +390,17 @@ static void TBFQInstall(void) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     UIWindow *win = [UIApplication sharedApplication].keyWindow;
     if (!win) return;
-    fqFloat = [[TBFQPanel alloc] initWithFrame:CGRectMake(win.bounds.size.width - 132, 150, 124, 26)];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    CGFloat cx = [ud doubleForKey:[TBFQStore k:@"btnX"]];
+    CGFloat cy = [ud doubleForKey:[TBFQStore k:@"btnY"]];
+    if (cx <= 0) cx = win.bounds.size.width - 23 - 10;
+    if (cy <= 0) cy = 220;
+    fqFloat = [[TBFQPanel alloc] initWithFrame:CGRectMake(cx - 23, cy - 23, 46, 46)];
     [win addSubview:fqFloat];
     [fqFloat refresh];
-    [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(NSTimer *t) { [fqFloat refresh]; }];
+    [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
+      [fqFloat refresh];
+      TBDrain();
+    }];
   });
 }
