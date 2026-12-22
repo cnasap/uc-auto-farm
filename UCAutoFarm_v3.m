@@ -37,6 +37,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <strings.h>
 
 static NSString *QKLogPath(void) {
     static NSString *p = nil; static dispatch_once_t once;
@@ -151,6 +152,122 @@ static void qkRelayStart(void) {
 static NSHashTable *qkWebViews = nil;
 static IMP qkOrigInitFrameConfig = NULL;
 static IMP qkOrigInitConfig = NULL;
+
+#pragma mark - Sign bridge (spam.sign via ucapi, HTTP :18090)
+
+static NSString *qkJsQuote(NSString *s) {
+    NSData *d = [NSJSONSerialization dataWithJSONObject:@[s ? s : @""] options:0 error:nil];
+    NSString *j = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
+    if (j.length >= 2) return [j substringWithRange:NSMakeRange(1, j.length - 2)];
+    return @"\"\"";
+}
+
+static long qkHdrCL(const char *h) {
+    const char *p = strstr(h, "\r\n\r\n");
+    const char *q = h;
+    while (q && q < p) {
+        if (strncasecmp(q, "content-length:", 15) == 0) return atol(q + 15);
+        q = strstr(q, "\r\n");
+        if (q) q += 2;
+    }
+    return 0;
+}
+
+static NSString *qkSignOne(NSString *text, NSString *salt) {
+    __block NSString *jsres = @"";
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        WKWebView *best = nil;
+        for (WKWebView *wv in [qkWebViews allObjects]) { if (wv.window && !wv.hidden) { best = wv; break; } }
+        if (!best) for (WKWebView *wv in [qkWebViews allObjects]) { best = wv; break; }
+        if (!best) { dispatch_semaphore_signal(sem); return; }
+        NSString *js = [NSString stringWithFormat:@"(function(){try{window.__qkSignRes='';}catch(e){}try{window.ucapi.invoke('spam.sign',{text:%@,salt:%@,success:function(r){try{window.__qkSignRes=(typeof r==='string')?r:JSON.stringify(r);}catch(e){window.__qkSignRes='';}},fail:function(e){window.__qkSignRes='FAIL';}});}catch(e){window.__qkSignRes='EXP';}return 1;})()", qkJsQuote(text), qkJsQuote(salt)];
+        [best evaluateJavaScript:js completionHandler:nil];
+        __block int tries = 0;
+        __block dispatch_source_t tt = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_timer(tt, dispatch_time(DISPATCH_TIME_NOW, 60ull * NSEC_PER_MSEC), 60ull * NSEC_PER_MSEC, 20ull * NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(tt, ^{
+            tries++;
+            [best evaluateJavaScript:@"(window.__qkSignRes||'')" completionHandler:^(id r, NSError *e) {
+                NSString *sv = [r isKindOfClass:[NSString class]] ? r : @"";
+                if (sv.length || tries > 100) { dispatch_source_cancel(tt); jsres = sv; dispatch_semaphore_signal(sem); }
+            }];
+        });
+        dispatch_resume(tt);
+    });
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 8ull * NSEC_PER_SEC));
+    if (!jsres.length || [jsres isEqualToString:@"FAIL"] || [jsres isEqualToString:@"EXP"]) return @"";
+    if ([jsres hasPrefix:@"\""]) return jsres; // 已是字符串
+    NSData *jd = [jsres dataUsingEncoding:NSUTF8StringEncoding];
+    id j = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil] : nil;
+    if ([j isKindOfClass:[NSDictionary class]]) { id ot = [(NSDictionary *)j objectForKey:@"output_text"]; if ([ot isKindOfClass:[NSString class]]) return ot; }
+    if ([j isKindOfClass:[NSString class]]) return j;
+    return @"";
+}
+
+static void qkSignServe(int c) {
+    char buf[262144];
+    ssize_t n = 0; char *hend = NULL;
+    struct timeval tv = { 5, 0 };
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    while (n < (ssize_t)sizeof(buf) - 1) {
+        ssize_t r = recv(c, buf + n, sizeof(buf) - 1 - n, 0);
+        if (r <= 0) break;
+        n += r; buf[n] = 0;
+        hend = strstr(buf, "\r\n\r\n");
+        if (hend) {
+            long cl = qkHdrCL(buf);
+            long have = n - (long)(hend + 4 - buf);
+            if (have >= cl) break;
+        }
+    }
+    NSString *sign = @"";
+    if (hend) {
+        long cl = qkHdrCL(buf);
+        char *body = hend + 4;
+        long have = n - (long)(body - buf);
+        if (cl > 0 && have > cl) have = cl;
+        NSData *bd = [NSData dataWithBytes:body length:(NSUInteger)(have > 0 ? have : 0)];
+        id j = bd.length ? [NSJSONSerialization JSONObjectWithData:bd options:0 error:nil] : nil;
+        if ([j isKindOfClass:[NSDictionary class]]) {
+            NSString *text = [(NSDictionary *)j objectForKey:@"text"];
+            NSString *salt = [(NSDictionary *)j objectForKey:@"salt"];
+            if (![salt isKindOfClass:[NSString class]] || !salt.length) salt = @"sy5th908xb9bmgiz2ssy0cykzezkq1jf";
+            if ([text isKindOfClass:[NSString class]] && text.length) sign = qkSignOne(text, salt);
+        }
+    }
+    NSString *json = [NSString stringWithFormat:@"{\"sign\":%@}", qkJsQuote(sign)];
+    NSData *rd = [json dataUsingEncoding:NSUTF8StringEncoding];
+    char hdr[256];
+    int hl = snprintf(hdr, sizeof(hdr), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n", (unsigned long)rd.length);
+    send(c, hdr, (size_t)hl, 0);
+    send(c, rd.bytes, rd.length, 0);
+    close(c);
+    QKLog([NSString stringWithFormat:@"SIGNBRIDGE sign len=%lu ok=%d", (unsigned long)sign.length, sign.length ? 1 : 0]);
+}
+
+static void qkSignStart(void) {
+    static int started = 0;
+    if (started) return;
+    started = 1;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        int sfd = socket(AF_INET, SOCK_STREAM, 0);
+        if (sfd < 0) { QKLog(@"SIGNBRIDGE socket fail"); return; }
+        int one = 1;
+        setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        struct sockaddr_in a; memset(&a, 0, sizeof(a));
+        a.sin_family = AF_INET; a.sin_port = htons(18090); a.sin_addr.s_addr = htonl(INADDR_ANY);
+        if (bind(sfd, (struct sockaddr *)&a, sizeof(a)) < 0) { QKLog(@"SIGNBRIDGE bind :18090 fail (port busy?)"); close(sfd); return; }
+        listen(sfd, 16);
+        QKLog(@"SIGNBRIDGE listen :18090 POST /sign {text,salt}");
+        for (;;) {
+            int c = accept(sfd, NULL, NULL);
+            if (c < 0) { usleep(200000); continue; }
+            qkSignServe(c);
+        }
+    });
+}
+
 
 #pragma mark - 悬浮窗 UI
 
@@ -408,7 +525,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.61';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.62';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -758,7 +875,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafUI=function(){try{\n"
     @"if(isCoin()){\n"
     @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'[关]':'[开]');\n"
-    @"var cs='夸克金币 v3.61 '+en+'\\n';\n"
+    @"var cs='夸克金币 v3.62 '+en+'\\n';\n"
     @"cs+='风控: '+riskUI()+'\\n';\n"
     @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
     @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
@@ -778,7 +895,7 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"if(!isFarm()){return '';}\n"
     @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
-    @"var s='UC农场 v3.61 肥'+(window.__qkafFarm===0?'关':'开')+'/元'+(window.__qkafCoin===0?'关':'开')+'\\n';\n"
+    @"var s='UC农场 v3.62 肥'+(window.__qkafFarm===0?'关':'开')+'/元'+(window.__qkafCoin===0?'关':'开')+'\\n';\n"
     @"s+='风控: '+riskUI()+'\\n';\n"
     @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
     @"s+='已用时间: '+fmtDur(Date.now()-(A.t0||Date.now()))+'  当前阶段耗时: '+fmtDur(Date.now()-(A.phaseAt||Date.now()))+'\\n';\n"
@@ -816,7 +933,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}try{window.__qkafFarm=(lsGet('ucaf_off_farm','0')==='1')?0:1;window.__qkafCoin=(lsGet('ucaf_off_coin','0')==='1')?0:1;window.__qkafEnabled=(window.__qkafFarm||window.__qkafCoin)?1:0;}catch(e){}P('UCAutoFarm v3.61 JS installed');\n"
+    @"try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}try{window.__qkafFarm=(lsGet('ucaf_off_farm','0')==='1')?0:1;window.__qkafCoin=(lsGet('ucaf_off_coin','0')==='1')?0:1;window.__qkafEnabled=(window.__qkafFarm||window.__qkafCoin)?1:0;}catch(e){}P('UCAutoFarm v3.62 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -887,8 +1004,9 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.61 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.62 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
+    qkSignStart();
 
     Class wk = [WKWebView class];
     Method m1 = class_getInstanceMethod(wk, @selector(initWithFrame:configuration:));
