@@ -259,11 +259,18 @@
 
   window.__tbfqSetConfig = function (json) {
     try {
-      var c = JSON.parse(json);
-      for (var k in CFG) if (Object.prototype.hasOwnProperty.call(c, k)) CFG[k] = c[k];
+      /* 原生侧两种传参都兼容：JS 字符串字面量 或 JSON 对象字面量。
+         旧版传对象字面量时 JSON.parse 收到 "[object Object]" -> CFG err 刷屏、配置永远传不进来。 */
+      var c = (typeof json === 'string') ? JSON.parse(json) : (json || {});
+      if (!c || typeof c !== 'object') { log('CFG err bad type ' + typeof json); return; }
+      var changed = false;
+      for (var k in CFG) if (Object.prototype.hasOwnProperty.call(c, k)) {
+        if (CFG[k] !== c[k]) changed = true;
+        CFG[k] = c[k];
+      }
       ensureDay();
-      log('CFG ' + JSON.stringify(CFG));
       hookFetch(); hookXHR();
+      if (changed) log('CFG ' + JSON.stringify(CFG));
     } catch (e) { log('CFG err ' + String(e)); }
   };
   window.__tbfqManual = function () {

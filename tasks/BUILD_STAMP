@@ -1,1 +1,1 @@
-rebuild 2026-12-23 diag robust retry 1
+CFG桥接修复 2026-12-23 23:58 SetConfig双兼容 + lastAct不重置 + drain降噪 (TBWoolTasks/TBFuqiRedeem v1.1)

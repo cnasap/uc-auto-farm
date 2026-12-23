@@ -7,7 +7,7 @@
 #import "TBFuqiRedeem_JS.h"
 
 #define TBFQ_PRE @"tbfq_"
-#define TBFQ_VER @"TBFuqiRedeem v1.0 (iOS14.4)"
+#define TBFQ_VER @"TBFuqiRedeem v1.1 (iOS14.4) [CFG桥接修复]"
 
 #pragma mark - Store
 
@@ -122,7 +122,13 @@ static void TBRefreshConfig(void) {
   NSData *data = [NSJSONSerialization dataWithJSONObject:[TBFQStore config] options:0 error:nil];
   if (!data) return;
   NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-  NSString *js = [NSString stringWithFormat:@"window.__tbfqSetConfig&&window.__tbfqSetConfig(%@)", json];
+  /* 必须传 JS 字符串字面量(JS 侧契约是 JSON.parse)。
+     旧版直接插对象字面量 -> JSON.parse 收到 "[object Object]" -> CFG err 刷屏且配置不生效。 */
+  NSString *esc = [[[json stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]
+                     stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]
+                     stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+  esc = [esc stringByReplacingOccurrencesOfString:@"\r" withString:@"\\r"];
+  NSString *js = [NSString stringWithFormat:@"window.__tbfqSetConfig&&window.__tbfqSetConfig(\"%@\")", esc];
   @try {
     for (UIWindow *win in [UIApplication sharedApplication].windows) {
       for (UIView *v in win.subviews) {

@@ -15,7 +15,7 @@
 #import "TBWoolTasks_JS.h"
 
 #define TBWT_PRE @"tbwt_"
-#define TBWG_VER @"TBWoolTasks v1.0 (iOS14.4)"
+#define TBWG_VER @"TBWoolTasks v1.1 (iOS14.4) [CFG桥接修复]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
@@ -604,7 +604,13 @@ static void TBWGRefreshConfig(void) {
   NSData *data = [NSJSONSerialization dataWithJSONObject:[TBWGStore config] options:0 error:&err];
   if (err || !data) return;
   NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-  NSString *js = [NSString stringWithFormat:@"window.__tbwtSetConfig&&window.__tbwtSetConfig(%@)", json];
+  /* 必须传 JS 字符串字面量(JS 侧契约是 JSON.parse)。
+     旧版直接插对象字面量 -> JSON.parse 收到 "[object Object]" -> CFG err 刷屏且配置不生效。 */
+  NSString *esc = [[[json stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]
+                     stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]
+                     stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+  esc = [esc stringByReplacingOccurrencesOfString:@"\r" withString:@"\\r"];
+  NSString *js = [NSString stringWithFormat:@"window.__tbwtSetConfig&&window.__tbwtSetConfig(\"%@\")", esc];
   TBWGAdminJS(js);
 }
 
@@ -615,14 +621,20 @@ static void TBWGDrain(void) {
   for (WKWebView *w in arr) {
     @try {
       [w evaluateJavaScript:@"window.__tbwtDrain?window.__tbwtDrain():''" completionHandler:^(id ret, NSError *err) {
-        if (err || ![ret isKindOfClass:[NSString class]] || [ret length] < 4) {
-          TBWGDrainWarn(err ? [NSString stringWithFormat:@"evaluate err %@", err.localizedDescription ?: @"?"]
-                             : [NSString stringWithFormat:@"ret class=%@ (非JSON字符串)", ret ? [ret class] : @"nil"]);
+        if (err) {
+          TBWGDrainWarn([NSString stringWithFormat:@"evaluate err %@", err.localizedDescription ?: @"?"]);
           return;
         }
-        NSData *d = [ret dataUsingEncoding:NSUTF8StringEncoding];
+        /* 未注入 JS 的 WebView 返回空串 ''，属正常现象，不再误报「非JSON字符串」。 */
+        NSString *s = [ret isKindOfClass:[NSString class]] ? (NSString *)ret : nil;
+        if (!s || [s length] < 4) return;
+        NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
         NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-        if ([obj isKindOfClass:[NSDictionary class]]) [TBWGStore applyDrain:obj];
+        if (![obj isKindOfClass:[NSDictionary class]]) {
+          TBWGDrainWarn(@"drain 返回非JSON内容");
+          return;
+        }
+        [TBWGStore applyDrain:obj];
         if (tbwgFloat) [tbwgFloat performSelectorOnMainThread:@selector(refresh) withObject:nil waitUntilDone:NO];
       }];
     } @catch (NSException *e) {}
