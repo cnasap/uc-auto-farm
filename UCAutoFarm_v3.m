@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.74';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.75';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -999,10 +999,10 @@ static BOOL QKClassLooksLikeAd(NSString *cn) {
     return NO;
 }
 static BOOL QKViewInAdContext(UIView *v) {
-    int d = 0; UIView *cur = v;
-    while (cur && d++ < 12) {
+    int d = 0; UIResponder *cur = v;
+    while (cur && d++ < 24) {
         if (QKClassLooksLikeAd(NSStringFromClass([cur class]))) return YES;
-        cur = cur.superview;
+        cur = cur.nextResponder;
     }
     return NO;
 }
@@ -1036,7 +1036,8 @@ static NSString *QKViewText(UIView *v) {
         if (!t.length) t = ((UIButton *)v).titleLabel.text;
         if (t.length) return t;
     }
-    if ([v isKindOfClass:[UILabel class]]) { NSString *t = ((UILabel *)v).text; if (t.length) return t; }
+    if ([v isKindOfClass:[UILabel class]]) { UILabel *lb = (UILabel *)v; NSString *t = lb.text; if (!t.length) t = lb.attributedText.string; if (t.length) return t; }
+    if ([v respondsToSelector:@selector(attributedTitleForState:)]) { NSAttributedString *at = [(UIButton *)v attributedTitleForState:UIControlStateNormal]; if (at.string.length) return at.string; }
     NSString *al = v.accessibilityLabel;
     if (al.length) return al;
     if (v.subviews.count > 0 && v.subviews.count <= 3) {
@@ -1072,11 +1073,12 @@ static void QKTapView(UIView *v) {
     QKFireGestureOn(v);
     UIView *sp = v.superview;
     int up = 0;
-    while (sp && up++ < 3) {
+    while (sp && up++ < 6) {
         if (sp.gestureRecognizers.count) QKFireGestureOn(sp);
-        if ([sp isKindOfClass:[UIControl class]]) { [(UIControl *)sp sendActionsForControlEvents:UIControlEventTouchUpInside]; break; }
+        if ([sp isKindOfClass:[UIControl class]]) { [(UIControl *)sp sendActionsForControlEvents:UIControlEventTouchUpInside]; [(UIControl *)sp sendActionsForControlEvents:UIControlEventTouchUpOutside]; }
         sp = sp.superview;
     }
+    @try { if ([v.superview respondsToSelector:@selector(accessibilityActivate)]) { BOOL (*fn2)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend; fn2(v.superview, @selector(accessibilityActivate)); } } @catch (NSException *e) {}
     @try { if ([v respondsToSelector:@selector(accessibilityActivate)]) { BOOL (*fn)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend; fn(v, @selector(accessibilityActivate)); } } @catch (NSException *e) {}
 }
 static void QKTrySkipAd(void) {
@@ -1216,7 +1218,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.74 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.75 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
