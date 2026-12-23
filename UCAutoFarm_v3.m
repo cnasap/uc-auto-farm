@@ -1132,12 +1132,6 @@ static void QKTrySkipAd(void) {
     if (qkAdOn) { if (!qkAdOnAt) { qkAdOnAt = qkNowS; QKLog(@"[ADSKIP] ad context on, hold 8s before first tap"); } }
     else { qkAdOnAt = 0; }
     if (qkAdOn && qkNowS - qkAdOnAt < 8) return;
-    static NSTimeInterval qkAdOnAt = 0;
-    NSTimeInterval qkNowS = [[NSDate date] timeIntervalSince1970];
-    BOOL qkAdOn = QKAdContextActive();
-    if (qkAdOn) { if (!qkAdOnAt) { qkAdOnAt = qkNowS; QKLog(@"[ADSKIP] ad context on, hold 8s before first tap"); } }
-    else { qkAdOnAt = 0; }
-    if (qkAdOn && qkNowS - qkAdOnAt < 8) return;
     NSArray *wins = [UIApplication sharedApplication].windows;
     if (!wins.count) return;
     UIView *bestSkip = nil; NSString *bestSkipTxt = nil; UIView *bestSkipWin = nil;
