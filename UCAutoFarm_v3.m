@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.72';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.73';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -959,6 +959,7 @@ static NSString *QKInjectJS(void) {
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
     @"try{window.__qkafFarm=(lsGet('ucaf_off_farm','0')==='1')?0:1;window.__qkafCoin=(lsGet('ucaf_off_coin','0')==='1')?0:1;window.__qkafEnabled=(window.__qkafFarm||window.__qkafCoin)?1:0;}catch(e){}try{if(/vctranscode|qhtmlext|domparser|about:blank/i.test(String(location.href||''))){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;}}catch(e){}try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}P('UCAutoFarm v3.69 JS installed');\n"
     @"})();\n"
+    @"\n"
         ];
     });
     return js;
@@ -1131,9 +1132,38 @@ static void QKTrySkipAd(void) {
         if (!qkAdSkipLogAt || [[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog([NSString stringWithFormat:@"[ADSKIP] corner tap %@", bestCornerDesc]); }
     } else if (dump.count) {
         static NSTimeInterval lastDump = 0;
-        if ([[NSDate date] timeIntervalSince1970] - lastDump > 20) {
-            lastDump = [[NSDate date] timeIntervalSince1970];
+        static NSTimeInterval stuckAt = 0;
+        NSTimeInterval nowT = [[NSDate date] timeIntervalSince1970];
+        if (!stuckAt) stuckAt = nowT;
+        if (nowT - lastDump > 20) {
+            lastDump = nowT;
             QKLog([NSString stringWithFormat:@"[ADSKIP] no-btn dump(wins=%d %@): %@", (int)wins.count, [winDump componentsJoinedByString:@","], [dump componentsJoinedByString:@" ; "]]);
+        }
+        if (nowT - stuckAt > 12) {
+            stuckAt = nowT;
+            UIViewController *target = nil;
+            for (UIWindow *w in [UIApplication sharedApplication].windows) {
+                UIViewController *r = w.rootViewController;
+                if (!r || w.hidden) continue;
+                UIViewController *p = r;
+                while (p.presentedViewController) p = p.presentedViewController;
+                if (p != r) target = p;
+            }
+            if (target) {
+                [target dismissViewControllerAnimated:NO completion:nil];
+                QKLog([NSString stringWithFormat:@"[ADSKIP] fallback dismiss %@", NSStringFromClass([target class])]);
+            } else {
+                UIWindow *mw = [UIApplication sharedApplication].windows.firstObject;
+                UINavigationController *nc = mw.rootViewController.navigationController;
+                if (nc && nc.viewControllers.count > 1) { [nc popViewControllerAnimated:NO]; QKLog(@"[ADSKIP] fallback nav pop"); }
+                else {
+                    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+                        UIViewController *r = w.rootViewController;
+                        UINavigationController *n2 = r.navigationController;
+                        if (!w.hidden && n2 && n2.viewControllers.count > 1) { [n2 popViewControllerAnimated:NO]; QKLog(@"[ADSKIP] fallback nav pop2"); break; }
+                    }
+                }
+            }
         }
     }
 }
@@ -1181,7 +1211,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.72 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.73 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
