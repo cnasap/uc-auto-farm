@@ -109,7 +109,7 @@ static void GACPRegisterWeb(WKWebView *w);
 }
 + (NSDictionary *)config {
   return @{
-    @"enabled": @([self flag:@"enabled" def:NO]),
+    @"enabled": @([self flag:@"enabled" def:YES]),
     @"sign":    @([self flag:@"sign" def:YES]),
     @"points":  @([self flag:@"points" def:YES]),
     @"blind":   @([self flag:@"blind" def:NO]),
@@ -321,7 +321,7 @@ static void GACPRefreshConfig(void);
   [self.panel addSubview:self.detailLabel]; y += 62;
 
   NSArray *items = @[
-    @{@"key": @"enabled", @"label": @"总开关（默认关）"},
+    @{@"key": @"enabled", @"label": @"静默签到（默认开）"},
     @{@"key": @"sign",    @"label": @"每日签到(G豆)"},
     @{@"key": @"points",  @"label": @"积分任务(仅可领)"},
     @{@"key": @"blind",   @"label": @"盲盒签到只读查询"}
@@ -581,13 +581,228 @@ static void GACPEnsureWindow(void) {
   [vc.view addSubview:gacpFloat];
   [gacpFloat buildPanel];   /* 加入视图层级后才能正确换算面板坐标 */
   gacpWindow.hidden = NO;
-  [GACPStore log:[NSString stringWithFormat:@"%@ loaded | enabled=%d | log=%@", GACP_VER, [GACPStore flag:@"enabled" def:NO], [GACPStore logPath]]];
-  [GACPStore log:@"hooks installed (WKWebView swizzle + 2s pump + float UI)"];
+  [GACPStore log:[NSString stringWithFormat:@"%@ loaded | enabled=%d | log=%@", GACP_VER, [GACPStore flag:@"enabled" def:YES], [GACPStore logPath]]];
+  [GACPStore log:@"hooks installed (WKWebView swizzle + 2s pump + silent sign on launch + float UI)"];
 }
 
 static void GACPRegisterWeb(WKWebView *w) {
   if (!w || !gacpWebs) return;
   @synchronized (gacpWebs) { [gacpWebs addObject:w]; }
+}
+
+#pragma mark - 静默签到核心 (ObjC 侧, 打开 APP 即自动执行)
+
+static NSTimeInterval gacpLastAuthCap = 0;
+static NSTimeInterval gacpLastSignTry = 0;
+static BOOL gacpSignBusy = NO;
+
+static NSString *GACPDateStr(void) {
+  NSDateFormatter *f = [[NSDateFormatter alloc] init];
+  f.dateFormat = @"yyyy-MM-dd";
+  [f setTimeZone:[NSTimeZone localTimeZone]];
+  return [f stringFromDate:[NSDate date]];
+}
+static NSString *GACPToken(void) {
+  return [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"%@token", GACP_PRE]] ?: @"";
+}
+static NSString *GACPDeviceId(void) {
+  NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+  NSString *k = [NSString stringWithFormat:@"%@deviceId", GACP_PRE];
+  NSString *d = [ud stringForKey:k];
+  if (!d || d.length < 12) {
+    NSMutableString *s = [NSMutableString string];
+    const char *cs = "abcdef0123456789";
+    for (int i = 0; i < 20; i++) [s appendFormat:@"%c", cs[arc4random_uniform(16)]];
+    d = s;
+    [ud setObject:d forKey:k];
+    [ud synchronize];
+  }
+  return d;
+}
+static NSString *GACPUA(void) {
+  return [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"%@ua", GACP_PRE]] ?:
+    @"Mozilla/5.0 (iPhone; CPU iPhone OS 14_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+}
+static BOOL GACPCooled(void) {
+  NSInteger until = [GACPStore num:@"coolUntil" def:0];
+  return until > (NSInteger)[[NSDate date] timeIntervalSince1970];
+}
+static void GACPCool(NSInteger minutes, NSString *reason) {
+  NSInteger until = (NSInteger)[[NSDate date] timeIntervalSince1970] + minutes * 60;
+  [GACPStore setNum:@"coolUntil" val:until];
+  [GACPStore setNum:@"riskLevel" val:1];
+  [[NSUserDefaults standardUserDefaults] setObject:reason ?: @"risk"
+                                            forKey:[NSString stringWithFormat:@"%@coolReason", GACP_PRE]];
+  [[NSUserDefaults standardUserDefaults] synchronize];
+  [GACPStore log:[NSString stringWithFormat:@"SILENT RISK|%@ -> 冷却 %ld 分钟", reason ?: @"risk", (long)minutes]];
+}
+
+/* 从任意 gacmotor.com WebView 抓真机 accessToken / UA; 不依赖页面路由 */
+static void GACPCaptureAuth(void) {
+  NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
+  if (t - gacpLastAuthCap < 8) return;
+  gacpLastAuthCap = t;
+  if (!gacpWebs) return;
+  NSArray *arr;
+  @synchronized (gacpWebs) { arr = [gacpWebs allObjects]; }
+  NSString *js = @"(function(){var t='';"
+    "var ks=['accessToken','apptoken','token','GAC_ACCESS_TOKEN','gac_accessToken','gacmotor_at'];"
+    "for(var i=0;i<ks.length;i++){try{var v=localStorage.getItem(ks[i]);if(v&&v.length>20){t=v;break;}}catch(e){}}"
+    "if(!t){try{var m=document.cookie.match(/(?:accessToken|apptoken|token)=([^;]+)/i);"
+    "if(m&&m[1].length>20)t=decodeURIComponent(m[1]);}catch(e){}}"
+    "if(!t&&window.__gacpToken)t=window.__gacpToken;"
+    "return JSON.stringify({t:t,ua:navigator.userAgent||'',host:location.hostname||''});})()";
+  for (WKWebView *w in arr) {
+    NSString *url = w.URL.absoluteString ?: @"";
+    if ([url rangeOfString:@"gacmotor.com" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+    @try {
+      [w evaluateJavaScript:js completionHandler:^(id ret, NSError *err) {
+        if (err || ![ret isKindOfClass:[NSString class]]) return;
+        NSData *d = [(NSString *)ret dataUsingEncoding:NSUTF8StringEncoding];
+        NSDictionary *j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if (![j isKindOfClass:[NSDictionary class]]) return;
+        NSString *tk = j[@"t"];
+        NSString *ua = j[@"ua"];
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        BOOL changed = NO;
+        if ([tk isKindOfClass:[NSString class]] && tk.length > 20 &&
+            ![tk isEqualToString:[ud stringForKey:[NSString stringWithFormat:@"%@token", GACP_PRE]]]) {
+          [ud setObject:tk forKey:[NSString stringWithFormat:@"%@token", GACP_PRE]];
+          [GACPStore log:@"AUTH token captured from WebView (真机)"];
+          changed = YES;
+        }
+        if ([ua isKindOfClass:[NSString class]] && ua.length > 30 &&
+            ![ua isEqualToString:[ud stringForKey:[NSString stringWithFormat:@"%@ua", GACP_PRE]]]) {
+          [ud setObject:ua forKey:[NSString stringWithFormat:@"%@ua", GACP_PRE]];
+          changed = YES;
+        }
+        if (changed) [ud synchronize];
+      }];
+    } @catch (NSException *e) {}
+  }
+}
+
+static void GACPRequest(NSString *method, NSString *path, NSDictionary *body,
+                        void (^cb)(NSDictionary *j)) {
+  NSString *tk = GACPToken();
+  NSString *url = [@"https://next.gacmotor.com/app" stringByAppendingString:path];
+  NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]
+                                                    cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                timeoutInterval:15];
+  req.HTTPMethod = method;
+  req.HTTPBody = body ? [NSJSONSerialization dataWithJSONObject:body options:0 error:nil] : nil;
+  [req setValue:tk forHTTPHeaderField:@"apptoken"];
+  [req setValue:tk forHTTPHeaderField:@"token"];
+  [req setValue:@"6.2.4" forHTTPHeaderField:@"version"];
+  [req setValue:@"6.0.14" forHTTPHeaderField:@"terminalVersion"];
+  [req setValue:@"H5" forHTTPHeaderField:@"terminal"];
+  [req setValue:@"iOS" forHTTPHeaderField:@"platformNo"];
+  [req setValue:GACPDeviceId() forHTTPHeaderField:@"deviceId"];
+  [req setValue:@"" forHTTPHeaderField:@"dealerapptoken"];
+  [req setValue:@"" forHTTPHeaderField:@"x-app-header"];
+  [req setValue:@"*/*" forHTTPHeaderField:@"Accept"];
+  [req setValue:@"zh-CN,zh-Hans;q=0.9" forHTTPHeaderField:@"Accept-Language"];
+  [req setValue:GACPUA() forHTTPHeaderField:@"User-Agent"];
+  [req setValue:@"https://next.gacmotor.com/app/h5/welfare/mission-center/index?isAuto=true"
+forHTTPHeaderField:@"Referer"];
+  if (body) [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+  [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+    NSDictionary *j = nil;
+    if (data) {
+      id o = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+      if ([o isKindOfClass:[NSDictionary class]]) j = o;
+    }
+    if (!j) j = @{@"resultCode": err ? @"NET" : @"PARSE"};
+    dispatch_async(dispatch_get_main_queue(), ^{ cb(j); });
+  }] resume];
+}
+
+/* 打开 APP 静默签到: signStatus -> getRiskLevelCommon -> submitHc -> 复查 */
+static void GACPSilentSign(void) {
+  if (![GACPStore flag:@"enabled" def:YES]) return;     /* 默认开启, 无需用户点开关 */
+  if (![GACPStore flag:@"sign" def:YES]) return;
+  if (gacpSignBusy || GACPCooled()) return;
+  NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
+  if (t - gacpLastSignTry < 300) return;                 /* 5分钟内不重复尝试 */
+  NSString *tk = GACPToken();
+  if (tk.length < 20) return;                            /* 还没拿到真机 token, 等下轮 */
+  NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+  NSString *today = GACPDateStr();
+  if ([[ud stringForKey:[NSString stringWithFormat:@"%@signDate", GACP_PRE]] isEqualToString:today]) return;
+  gacpSignBusy = YES;
+  gacpLastSignTry = t;
+  [GACPStore log:@"SILENT 开始静默签到检查"];
+
+  GACPRequest(@"GET", @"/app-api/sign/signStatus", nil, ^(NSDictionary *j) {
+    NSString *code = [NSString stringWithFormat:@"%@", j[@"resultCode"] ?: @""];
+    NSString *msg = [NSString stringWithFormat:@"%@", j[@"resultMsg"] ?: @""];
+    if (![code isEqualToString:@"0"]) {
+      gacpSignBusy = NO;
+      if ([code isEqualToString:@"E4000022"] || [code isEqualToString:@"E4000021"] ||
+          [msg rangeOfString:@"登录"].location != NSNotFound) {
+        [ud removeObjectForKey:[NSString stringWithFormat:@"%@token", GACP_PRE]];
+        [ud synchronize];
+        [GACPStore log:@"SILENT token 失效, 已清除等待真机重新登录"];
+      } else if ([msg rangeOfString:@"RGV587"].location != NSNotFound ||
+                 [msg rangeOfString:@"挤爆"].location != NSNotFound) {
+        GACPCool(60, @"signStatus 风控");
+      } else {
+        [GACPStore log:[NSString stringWithFormat:@"SILENT signStatus 异常 %@ %@", code, msg]];
+      }
+      return;
+    }
+    if ([j[@"data"] isKindOfClass:[NSNumber class]] && [j[@"data"] boolValue]) {
+      [ud setObject:today forKey:[NSString stringWithFormat:@"%@signDate", GACP_PRE]];
+      [ud synchronize];
+      gacpSignBusy = NO;
+      [GACPStore log:@"SILENT 今日已签到 (服务端去重), 静默完成"];
+      return;
+    }
+    GACPRequest(@"GET", @"/app-api/common/hcRiskControl/getRiskLevelCommon?eventId=signIn", nil, ^(NSDictionary *rj) {
+      NSDictionary *rd = [rj[@"data"] isKindOfClass:[NSDictionary class]] ? rj[@"data"] : @{};
+      NSString *lv = [NSString stringWithFormat:@"%@", rd[@"riskLevel"] ?: @""];
+      NSString *reqid = [NSString stringWithFormat:@"%@", rd[@"requestId"] ?: @""];
+      NSString *capt = [NSString stringWithFormat:@"%@", rd[@"captchaId"] ?: @""];
+      if (![[NSString stringWithFormat:@"%@", rj[@"resultCode"] ?: @""] isEqualToString:@"0"] || reqid.length < 4) {
+        gacpSignBusy = NO;
+        [GACPStore log:@"SILENT 风控接口异常, 跳过本次"];
+        return;
+      }
+      if ([lv isEqualToString:@"highRiskLevel"] || [lv isEqualToString:@"mediumRiskLevel"]) {
+        gacpSignBusy = NO;
+        GACPCool(1440, [NSString stringWithFormat:@"签到命中 %@ (不绕滑块)", lv]);
+        return;
+      }
+      GACPRequest(@"POST", @"/app-api/sign/submitHc",
+                  @{@"captchaId": capt, @"lastReq": reqid}, ^(NSDictionary *sj) {
+        NSDictionary *sd = [sj[@"data"] isKindOfClass:[NSDictionary class]] ? sj[@"data"] : nil;
+        NSString *scode = [NSString stringWithFormat:@"%@", sj[@"resultCode"] ?: @""];
+        if (![scode isEqualToString:@"0"]) {
+          gacpSignBusy = NO;
+          NSString *sm = [NSString stringWithFormat:@"%@", sj[@"resultMsg"] ?: @""];
+          if ([sm rangeOfString:@"RGV587" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+              [sm rangeOfString:@"挤爆" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+              [sm rangeOfString:@"captcha" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            GACPCool(1440, @"submitHc 风控");
+          }
+          [GACPStore log:[NSString stringWithFormat:@"SILENT submitHc 失败 %@ %@", scode, sm]];
+          return;
+        }
+        GACPRequest(@"GET", @"/app-api/sign/signStatus", nil, ^(NSDictionary *v) {
+          gacpSignBusy = NO;
+          BOOL ok = [v[@"data"] isKindOfClass:[NSNumber class]] && [v[@"data"] boolValue];
+          if (ok) {
+            [ud setObject:today forKey:[NSString stringWithFormat:@"%@signDate", GACP_PRE]];
+            [ud synchronize];
+            [GACPStore log:[NSString stringWithFormat:@"SILENT 签到OK 连续%@天 奖励+%@G豆 (真机WebView环境)",
+                            sd[@"dayCount"] ?: @"?", sd[@"operationValue"] ?: @"?"]];
+          } else {
+            [GACPStore log:@"SILENT submitHc 返回0但复查未签到"];
+          }
+        });
+      });
+    });
+  });
 }
 
 static void GACPAdminJS(NSString *js) {
@@ -634,6 +849,8 @@ static void GACPDrain(void) {
 
 static void GACPPumpOnce(BOOL manual) {
   if (!gacpWebs) return;
+  GACPCaptureAuth();
+  GACPSilentSign();
   GACPScanWebs();
   GACPRefreshConfig();
   NSArray *arr;
@@ -739,9 +956,16 @@ __attribute__((constructor)) static void gacp_init(void) {
         }
         if (foreground) GACPPumpOnce(NO);
       }];
+      /* 打开/切回 APP 即静默签到(无需点任何开关) */
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        GACPScanWebs(); GACPCaptureAuth(); GACPSilentSign();
+      });
       [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
           GACPRefreshConfig();
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            GACPScanWebs(); GACPCaptureAuth(); GACPSilentSign();
+          });
         }];
     });
   }

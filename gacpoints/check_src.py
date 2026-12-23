@@ -12,9 +12,10 @@ json.load(open(os.path.join(HERE, "policy.json"), encoding="utf-8"))
 print("POLICY_JSON OK")
 
 s = open(os.path.join(HERE, "GACPoints.m"), encoding="utf-8").read()
-s2 = re.sub(r"//[^\n]*", "", s)
+# 先替换字符串字面量再剥注释, 避免 URL 中的 // 被误判为注释
+s2 = re.sub(r'@?"(?:\\.|[^"\\])*"', '""', s)
+s2 = re.sub(r"//[^\n]*", "", s2)
 s2 = re.sub(r"/\*[\s\S]*?\*/", "", s2)
-s2 = re.sub(r'@?"(?:\\.|[^"\\])*"', '""', s2)
 ok = True
 for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
     good = s2.count(a) == s2.count(b)

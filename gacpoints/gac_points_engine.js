@@ -12,7 +12,8 @@
   window.__gacpInstalled = 1;
 
   var BASE = 'https://next.gacmotor.com/app';
-  var CFG = { enabled: false, sign: true, points: true, blind: false, interval: 8, dailyCap: 20 };
+  /* 签到主体在 ObjC 侧(打开 APP 即静默执行); JS 仅负责 token 暴露与可选积分任务 */
+  var CFG = { enabled: false, sign: false, points: false, blind: false, interval: 8, dailyCap: 20 };
   var LOG = [];
   var STATS = { date: '', attempt: 0, success: 0, fail: 0, risk: 0, feedToday: 0, signOk: 0, pointsOk: 0 };
   var COOL_UNTIL = 0, COOL_REASON = '', PUNISH_LOCK = false;
@@ -86,7 +87,7 @@
       'x-app-header': '', 'Accept': '*/*', 'Accept-Language': 'zh-CN,zh-Hans;q=0.9'
     };
     var t = findToken();
-    if (t) { h['apptoken'] = t; h['token'] = t; }
+    if (t) { h['apptoken'] = t; h['token'] = t; window.__gacpToken = t; }
     if (withJson) h['Content-Type'] = 'application/json';
     return h;
   }
@@ -251,5 +252,7 @@
     LOG = [];
     return JSON.stringify(out);
   };
-  log('GACPoints JS installed | host=' + location.hostname + ' | token=' + (findToken() ? 'FOUND' : 'MISSING'));
+  findToken();
+  if (TOKEN) window.__gacpToken = TOKEN;
+  log('GACPoints JS installed | host=' + location.hostname + ' | token=' + (TOKEN ? 'FOUND' : 'MISSING'));
 })();
