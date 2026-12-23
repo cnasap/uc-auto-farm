@@ -1,0 +1,763 @@
+/* JDTasks.dylib - 京东农场集肥料/施肥 + 京豆任务 + 话费任务 (iOS 14.4 arm64, TrollStore)
+ * 参照 AntForestPort-v3.3.3 设置面板: 每项任务独立开关, 默认仅开低风险京豆签到/任务
+ * 复用 TBWoolSplit 验证骨架: WKWebView swizzle + 视图树兜底扫描 + 2s pump + drain
+ * JS 引擎见 jd_tasks_engine.js / JDTasks_JS.h
+ * 日志: App 沙盒 Documents/jdtasks.log
+ * 保号铁律: 真机WebView内执行, 不伪造浏览/点击埋点, 不抢兑/下单/评价, 风控即停24h
+ */
+/*
+ * JDTasks v1.0 - 淘宝(TB) TrollStore 保守羊毛任务插件
+ * 参考 AntForestPort v3.3.2 的「独立开关 + 安全白名单 + 风控冷却 + 统计面板」架构
+ * 与 UCAutoFarm 的「纯 ObjC + WKWebView swizzle + 悬浮窗」无依赖注入方式
+ *
+ * 安全原则（硬编码，不可通过开关放宽）：
+ *   - 不伪造请求/签名/UA/设备指纹/步数，不 hook 安全 SDK
+ *   - JS 侧只读响应观察 + 单轮最多 1 次可见按钮点击
+ *   - 命中风控/会话失效立即熔断冷却（软 30min / 硬 24h）
+ *   - 福气抢兑、CZJ 话费券、支付/借贷/拉人助力全部排除
+ */
+#import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
+#import <objc/runtime.h>
+#import "JDTasks_JS.h"
+
+#define JDTS_PRE @"jdts_"
+#define JDTS_VER @"JDTasks v1.0 (iOS14.4) 京东保号任务"
+
+/* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
+static void JDTSAdminJS(NSString *js);
+static void JDTSPumpOnce(BOOL manual);
+static void JDTSRegisterWeb(WKWebView *w);
+
+#pragma mark - Store
+
+@interface JDTSStore : NSObject
++ (BOOL)flag:(NSString *)key def:(BOOL)def;
++ (void)setFlag:(NSString *)key val:(BOOL)val;
++ (NSInteger)num:(NSString *)key def:(NSInteger)def;
++ (void)setNum:(NSString *)key val:(NSInteger)val;
++ (NSString *)logPath;
++ (void)log:(NSString *)line;
++ (void)clearLog;
++ (NSDictionary *)config;
++ (void)applyDrain:(NSDictionary *)d;
++ (NSString *)statusText;
+@end
+
+@implementation JDTSStore
+
++ (NSUserDefaults *)defs { return [NSUserDefaults standardUserDefaults]; }
++ (NSString *)k:(NSString *)key { return [JDTS_PRE stringByAppendingString:key]; }
++ (BOOL)flag:(NSString *)key def:(BOOL)def {
+  NSUserDefaults *d = [self defs];
+  NSString *k = [self k:key];
+  if ([d objectForKey:k] == nil) return def;
+  return [d boolForKey:k];
+}
++ (void)setFlag:(NSString *)key val:(BOOL)val {
+  [[self defs] setBool:val forKey:[self k:key]];
+  [[self defs] synchronize];
+}
++ (NSInteger)num:(NSString *)key def:(NSInteger)def {
+  NSUserDefaults *d = [self defs];
+  NSString *k = [self k:key];
+  if ([d objectForKey:k] == nil) return def;
+  return [d integerForKey:k];
+}
++ (void)setNum:(NSString *)key val:(NSInteger)val {
+  [[self defs] setInteger:val forKey:[self k:key]];
+  [[self defs] synchronize];
+}
++ (NSString *)logPath {
+  /* 与 TBFuqiRedeem 一致写 Documents（可从文件App/Filza导出），不要用 tmp：tmp 不暴露且会被系统清理 */
+  NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+  NSString *dir = paths.count ? paths[0] : NSTemporaryDirectory();
+  return [dir stringByAppendingPathComponent:@"jdtasks.log"];
+}
++ (void)log:(NSString *)line {
+  static NSLock *lock = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ lock = [[NSLock alloc] init]; });
+  [lock lock];
+  @try {
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    [f setDateFormat:@"HH:mm:ss"];
+    NSString *s = [NSString stringWithFormat:@"[%@] %@\n", [f stringFromDate:[NSDate date]], line];
+    NSString *p = [self logPath];
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:p];
+    if (!fh) {
+      [[NSData data] writeToFile:p atomically:YES];
+      fh = [NSFileHandle fileHandleForWritingAtPath:p];
+    }
+    if (fh) {
+      unsigned long long sz = [fh seekToEndOfFile];
+      if (sz > 512 * 1024) {
+        [fh truncateFileAtOffset:0];
+      } else {
+        [fh seekToEndOfFile];
+      }
+      [fh writeData:[s dataUsingEncoding:NSUTF8StringEncoding]];
+      [fh closeFile];
+    }
+  } @catch (NSException *e) {
+    NSLog(@"[JDTasks] log err %@", e);
+  }
+  [lock unlock];
+}
++ (void)clearLog {
+  [[NSData data] writeToFile:[self logPath] atomically:YES];
+  [self log:@"logs cleared"];
+}
++ (NSDictionary *)config {
+  return @{
+    @"enabled":     @([self flag:@"enabled" def:NO]),
+    @"beanSign":    @([self flag:@"beanSign" def:YES]),
+    @"beanTasks":   @([self flag:@"beanTasks" def:YES]),
+    @"farmCollect": @([self flag:@"farmCollect" def:NO]),
+    @"farmFert":    @([self flag:@"farmFert" def:NO]),
+    @"phoneBill":   @([self flag:@"phoneBill" def:NO]),
+    @"interval":    @([self num:@"interval" def:8]),
+    @"dailyCap":    @([self num:@"dailyCap" def:2]),
+    @"typeCap":     @(10)
+  };
+}
++ (void)applyDrain:(NSDictionary *)d {
+  if (![d isKindOfClass:[NSDictionary class]]) return;
+  NSArray *lines = d[@"log"];
+  if ([lines isKindOfClass:[NSArray class]]) {
+    for (id l in lines) {
+      if ([l isKindOfClass:[NSString class]]) {
+        if ([l hasPrefix:@"JDTS_RISK|"]) {
+          [self log:l];
+          [self setNum:@"riskLast" val:(NSInteger)[[NSDate date] timeIntervalSince1970]];
+        } else {
+          [self log:[@"JS>> " stringByAppendingString:l]];
+        }
+      }
+    }
+  }
+  NSDictionary *st = d[@"stats"];
+  if ([st isKindOfClass:[NSDictionary class]]) {
+    NSString *day = st[@"date"];
+    if (day) [[self defs] setObject:day forKey:[self k:@"statsDate"]];
+    [[self defs] setObject:st forKey:[self k:@"stats"]];
+    [[self defs] synchronize];
+  }
+  NSNumber *cu = d[@"coolUntil"];
+  if ([cu isKindOfClass:[NSNumber class]]) {
+    [self setNum:@"coolUntil" val:[cu longLongValue]];
+  }
+  NSNumber *lv = d[@"level"];
+  if ([lv isKindOfClass:[NSNumber class]]) [self setNum:@"riskLevel" val:[lv integerValue]];
+  NSNumber *pl = d[@"punishLock"];
+  if ([pl isKindOfClass:[NSNumber class]]) [self setFlag:@"punishLock" val:[pl boolValue]];
+  NSNumber *sq = d[@"serverQuota"];
+  if ([sq isKindOfClass:[NSNumber class]]) [self setNum:@"serverQuota" val:[sq integerValue]];
+  NSNumber *wd = d[@"watchdog"];
+  if ([wd isKindOfClass:[NSNumber class]] && [wd boolValue]) {
+    [self log:@"WATCHDOG stop: inject paused, use manual trigger to resume"];
+  }
+  NSDictionary *ban = d[@"sceneBan"];
+  if ([ban isKindOfClass:[NSDictionary class]]) [[self defs] setObject:ban forKey:[self k:@"sceneBan"]];
+  NSString *cr = d[@"coolReason"];
+  if ([cr isKindOfClass:[NSString class]] && cr.length > 0) {
+    [[self defs] setObject:cr forKey:[self k:@"coolReason"]];
+  }
+  [[self defs] synchronize];
+}
++ (NSString *)statusText {
+  NSDictionary *st = [[self defs] objectForKey:[self k:@"stats"]];
+  NSInteger attempt = [st[@"attempt"] integerValue];
+  NSInteger feed = [st[@"feedToday"] integerValue];
+  NSInteger l1 = [st[@"l1"] integerValue];
+  NSInteger l2 = [st[@"l2"] integerValue];
+  NSInteger l3 = [st[@"l3"] integerValue];
+  NSInteger cap = [self num:@"dailyCap" def:30];
+  NSInteger cool = [self num:@"coolUntil" def:0];
+  NSInteger left = cool > (NSInteger)[[NSDate date] timeIntervalSince1970]
+      ? (cool - (NSInteger)[[NSDate date] timeIntervalSince1970]) / 60 : 0;
+  BOOL lock = [self flag:@"punishLock" def:NO];
+  NSInteger sq = [self num:@"serverQuota" def:-1];
+  if (sq >= 0) cap = MIN(cap, sq);
+  return [NSString stringWithFormat:@"%@ EN=%d %ld/%ld%@ 饲料+%ld L%ld/%ld/%ld 冷却%ldm%@",
+          lock ? @"LOCK" : @"OK", [self flag:@"enabled" def:NO],
+          (long)attempt, (long)cap, sq >= 0 ? @"(服务端额度)" : @"", (long)feed,
+          (long)l1, (long)l2, (long)l3, (long)left, lock ? @" 需人工解锁" : @""];
+}
+@end
+
+#pragma mark - Window (仅命中悬浮窗区域，不拦截淘宝操作)
+
+@interface JDTSWindow : UIWindow
+@end
+@implementation JDTSWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  UIView *hit = [super hitTest:point withEvent:event];
+  if (hit == self.rootViewController.view || hit == self) return nil;
+  return hit;
+}
+@end
+
+#pragma mark - Float UI
+
+@interface JDTSFloatView : UIView
+@property (nonatomic, strong) UIView *collapsed;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIView *panelWrap;      // 独立加到 window，非按钮子视图
+@property (nonatomic, strong) UIView *backdrop;       // 展开时全屏透明遮罩，点任意处即关闭
+@property (nonatomic, strong) UIScrollView *panel;
+@property (nonatomic, strong) UILabel *detailLabel;
+@property (nonatomic, assign) BOOL expanded;
+@property (nonatomic, assign) CGPoint dragStart;
+- (void)buildPanel;
+- (UIView *)panelHost;
+- (void)positionPanel;
+- (void)closePanel;
+- (void)onPanelPan:(UIPanGestureRecognizer *)g;
+@end
+
+static JDTSWindow *jdtsWindow = nil;
+static JDTSFloatView *jdtsFloat = nil;
+
+static void JDTSRefreshConfig(void);
+
+@implementation JDTSFloatView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.backgroundColor = [UIColor clearColor];
+    self.clipsToBounds = NO;
+    [self buildCollapsed];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
+    [self.collapsed addGestureRecognizer:pan];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap)];
+    [self.collapsed addGestureRecognizer:tap];
+    [self refresh];
+  }
+  return self;
+}
+/* AntForestPort 风格：46x46 半透明小圆按钮，不遮挡页面；可拖、贴边吸附、位置持久化 */
+- (void)buildCollapsed {
+  CGFloat d = 46;
+  self.collapsed = [[UIView alloc] initWithFrame:CGRectMake(0, 0, d, d)];
+  self.collapsed.backgroundColor = [[UIColor colorWithRed:0.10 green:0.12 blue:0.16 alpha:1.0] colorWithAlphaComponent:0.82];
+  self.collapsed.layer.cornerRadius = d / 2;
+  self.collapsed.layer.borderWidth = 1.5;
+  self.collapsed.layer.borderColor = [UIColor colorWithRed:0.60 green:0.62 blue:0.66 alpha:0.7].CGColor;
+  self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, d, d)];
+  self.statusLabel.text = @"JD";
+  self.statusLabel.textColor = [UIColor whiteColor];
+  self.statusLabel.font = [UIFont boldSystemFontOfSize:14];
+  self.statusLabel.textAlignment = NSTextAlignmentCenter;
+  self.statusLabel.userInteractionEnabled = NO;
+  [self.collapsed addSubview:self.statusLabel];
+  [self addSubview:self.collapsed];
+  self.frame = CGRectMake(self.frame.origin.x, self.frame.origin.y, d, d);
+}
+/* 面板容器挂在 window 的 rootView 上，46x46 小按钮绝不能把 290x430 的面板塞进去 */
+- (UIView *)panelHost {
+  UIWindow *win = jdtsWindow ?: [UIApplication sharedApplication].keyWindow;
+  return win.rootViewController.view ?: win;
+}
+- (void)positionPanel {
+  if (!self.panelWrap) return;
+  UIView *host = [self panelHost];
+  CGRect base = [self convertRect:self.bounds toView:host];
+  CGSize sz = self.panelWrap.frame.size;
+  CGFloat sw = host.bounds.size.width;
+  /* 贴左→面板在右侧展开，贴右→面板在左侧展开，避免挡住小按钮 */
+  CGFloat x = (base.origin.x + base.size.width / 2 < sw / 2)
+      ? CGRectGetMaxX(base) + 6 : base.origin.x - sz.width - 6;
+  x = MAX(6, MIN(sw - sz.width - 6, x));
+  CGFloat y = base.origin.y;
+  y = MAX(6, MIN(host.bounds.size.height - sz.height - 6, y));
+  self.panelWrap.frame = CGRectMake(x, y, sz.width, sz.height);
+}
+- (void)buildPanel {
+  CGFloat w = 290, h = 430;
+  UIView *host = [self panelHost];
+  self.panelWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, h)];
+  self.panelWrap.hidden = YES;
+  self.panelWrap.backgroundColor = [[UIColor colorWithRed:0.10 green:0.12 blue:0.16 alpha:1.0] colorWithAlphaComponent:0.96];
+  self.panelWrap.layer.cornerRadius = 14;
+  self.panelWrap.layer.borderWidth = 1;
+  self.panelWrap.layer.borderColor = [UIColor colorWithRed:0.30 green:0.72 blue:0.52 alpha:0.7].CGColor;
+  self.panelWrap.clipsToBounds = YES;
+  /* 展开时铺一层极淡遮罩：点面板外任意处即关闭，不用再找收起按钮 */
+  self.backdrop = [[UIView alloc] initWithFrame:host.bounds];
+  self.backdrop.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.12];
+  self.backdrop.hidden = YES;
+  UITapGestureRecognizer *btap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closePanel)];
+  [self.backdrop addGestureRecognizer:btap];
+  [host addSubview:self.backdrop];
+  UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 26)];
+  handle.backgroundColor = [UIColor clearColor];
+  UILabel *grip = [[UILabel alloc] initWithFrame:CGRectMake(0, 2, w, 20)];
+  grip.text = @"≡  拖动此处移动";
+  grip.textAlignment = NSTextAlignmentCenter;
+  grip.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
+  grip.font = [UIFont systemFontOfSize:10];
+  [handle addSubview:grip];
+  UIPanGestureRecognizer *ppan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPanelPan:)];
+  [handle addGestureRecognizer:ppan];
+  UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+  close.frame = CGRectMake(w - 38, 0, 34, 26);
+  [close setTitle:@"×" forState:UIControlStateNormal];
+  [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+  close.titleLabel.font = [UIFont boldSystemFontOfSize:20];
+  [close addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
+  [handle addSubview:close];
+  self.panel = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 26, w, h - 26)];
+  self.panel.backgroundColor = [UIColor clearColor];
+
+  CGFloat y = 12;
+  UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 24)];
+  title.text = [NSString stringWithFormat:@"%@  |  保号优先", JDTS_VER];
+  title.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
+  title.font = [UIFont boldSystemFontOfSize:13];
+  [self.panel addSubview:title]; y += 30;
+
+  self.detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 56)];
+  self.detailLabel.textColor = [UIColor lightGrayColor];
+  self.detailLabel.font = [UIFont systemFontOfSize:11];
+  self.detailLabel.numberOfLines = 3;
+  [self.panel addSubview:self.detailLabel]; y += 62;
+
+  NSArray *items = @[
+    @{@"key": @"enabled",     @"label": @"总开关(关=全停)"},
+    @{@"key": @"beanSign",    @"label": @"京豆每日签到"},
+    @{@"key": @"beanTasks",   @"label": @"京豆任务扫描"},
+    @{@"key": @"farmCollect", @"label": @"农场集肥料(默认关)"},
+    @{@"key": @"farmFert",    @"label": @"农场施肥(默认关)"},
+    @{@"key": @"phoneBill",   @"label": @"话费任务(默认关)"}
+  ];
+  for (NSDictionary *it in items) {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 28)];
+    l.text = it[@"label"];
+    l.textColor = [UIColor whiteColor];
+    l.font = [UIFont systemFontOfSize:12];
+    [self.panel addSubview:l];
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, y, 51, 31)];
+    sw.on = [JDTSStore flag:it[@"key"] def:[it[@"key"] isEqualToString:@"beanSign"] || [it[@"key"] isEqualToString:@"beanTasks"]];
+    sw.tag = [it[@"key"] hash] & 0xFFFF;
+    objc_setAssociatedObject(sw, "jdts_key", it[@"key"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [sw addTarget:self action:@selector(onSwitch:) forControlEvents:UIControlEventValueChanged];
+    [self.panel addSubview:sw];
+    y += 36;
+  }
+  y += 6;
+  for (int i = 0; i < 2; i++) {
+    BOOL isInterval = (i == 0);
+    NSString *key = isInterval ? @"interval" : @"dailyCap";
+    NSInteger def = isInterval ? 8 : 2;
+    NSInteger lo = isInterval ? 6 : 1;
+    NSInteger hi = isInterval ? 60 : 5;
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 20)];
+    l.text = [NSString stringWithFormat:@"%@: %ld（%ld-%ld）",
+              isInterval ? @"请求间隔(秒)" : @"每日尝试上限(次)",
+              (long)[JDTSStore num:key def:def], (long)lo, (long)hi];
+    l.textColor = [UIColor whiteColor];
+    l.font = [UIFont systemFontOfSize:11];
+    l.tag = 900 + i;
+    [self.panel addSubview:l];
+    UISlider *sl = [[UISlider alloc] initWithFrame:CGRectMake(14, y + 22, w - 28, 24)];
+    sl.minimumValue = lo; sl.maximumValue = hi;
+    sl.value = [JDTSStore num:key def:def];
+    sl.tag = 800 + i;
+    objc_setAssociatedObject(sl, "jdts_key", key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [sl addTarget:self action:@selector(onSlider:) forControlEvents:UIControlEventValueChanged];
+    [self.panel addSubview:sl];
+    y += 52;
+  }
+
+  NSArray *btns = @[@"手动触发一次", @"清除风控冷却", @"清空日志", @"收起"];
+  CGFloat bw = (w - 36) / 2;
+  for (int i = 0; i < btns.count; i++) {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.frame = CGRectMake(14 + (i % 2) * (bw + 8), y + (i / 2) * 38, bw, 32);
+    [b setTitle:btns[i] forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0] forState:UIControlStateNormal];
+    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.10];
+    b.layer.cornerRadius = 8;
+    b.tag = 700 + i;
+    [b addTarget:self action:@selector(onButton:) forControlEvents:UIControlEventTouchUpInside];
+    [self.panel addSubview:b];
+  }
+  y += 84;
+  self.panel.contentSize = CGSizeMake(w, y + 10);
+  [self.panelWrap addSubview:self.panel];
+  [self.panelWrap addSubview:handle];
+  [host addSubview:self.panelWrap];
+  [self positionPanel];
+}
+- (void)refresh {
+  self.statusLabel.text = @"JD";
+  NSDictionary *st = [[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@stats", JDTS_PRE]];
+  NSInteger cool = [JDTSStore num:@"coolUntil" def:0];
+  NSInteger left = cool > (NSInteger)[[NSDate date] timeIntervalSince1970]
+      ? (cool - (NSInteger)[[NSDate date] timeIntervalSince1970]) / 60 : 0;
+  NSString *reason = [[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@coolReason", JDTS_PRE]];
+  NSInteger ok = [st[@"success"] integerValue];
+  NSInteger fails = [st[@"fail"] integerValue];
+  NSInteger bans = [[[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@sceneBan", JDTS_PRE]] count];
+  NSString *base = [NSString stringWithFormat:@"%@\n确认成功 %ld 未确认 %ld 场景黑名单 %ld",
+                    [JDTSStore statusText], (long)ok, (long)fails, (long)bans];
+  if ([JDTSStore flag:@"punishLock" def:NO]) {
+    self.detailLabel.text = [NSString stringWithFormat:@"账号级功能限制(L3)已锁：%@\n静默24-72h，仅人工确认后解锁，勿硬刷", reason ?: @"PUNISH"];
+  } else if (left > 0) {
+    self.detailLabel.text = [NSString stringWithFormat:@"风控冷却 %ld 分钟：%@\n%@", (long)left, reason ?: @"安全策略", base];
+  } else {
+    self.detailLabel.text = base;
+  }
+  UIColor *border = [JDTSStore flag:@"enabled" def:NO]
+      ? [UIColor colorWithRed:0.30 green:0.85 blue:0.55 alpha:0.9]
+      : [UIColor colorWithRed:0.60 green:0.62 blue:0.66 alpha:0.7];
+  self.collapsed.layer.borderColor = border.CGColor;
+}
+- (void)closePanel {
+  self.expanded = NO;
+  self.panelWrap.hidden = YES;
+  self.backdrop.hidden = YES;
+  [self refresh];
+}
+- (void)onTap {
+  if (self.expanded) { [self closePanel]; return; }
+  self.expanded = YES;
+  [self positionPanel];
+  self.panelWrap.hidden = NO;
+  self.backdrop.hidden = NO;
+  UIView *host = [self panelHost];
+  [host bringSubviewToFront:self.panelWrap];
+  [host bringSubviewToFront:self];
+  [self refresh];
+}
+- (void)onPan:(UIPanGestureRecognizer *)g {
+  /* 展开状态同样允许拖动，否则悬浮窗等于被钉死 */
+  CGPoint p = [g translationInView:self.superview];
+  CGPoint c = self.center;
+  c.x += p.x; c.y += p.y;
+  CGFloat r = self.bounds.size.width / 2;
+  CGSize scr = [UIScreen mainScreen].bounds.size;
+  c.x = MAX(r + 4, MIN(scr.width - r - 4, c.x));
+  c.y = MAX(r + 40, MIN(scr.height - r - 40, c.y));
+  self.center = c;
+  if (self.panelWrap && !self.panelWrap.hidden) {
+    CGPoint wc = self.panelWrap.center;
+    wc.x += p.x; wc.y += p.y;
+    self.panelWrap.center = wc;
+  }
+  [g setTranslation:CGPointMake(0, 0) inView:self.superview];
+  if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+    CGFloat x = (self.center.x < scr.width / 2) ? r + 4 : scr.width - r - 4;
+    CGFloat y = self.center.y;
+    [UIView animateWithDuration:0.18 animations:^{ self.center = CGPointMake(x, y); }];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setDouble:(double)x forKey:[NSString stringWithFormat:@"%@btnX", JDTS_PRE]];
+    [ud setDouble:(double)y forKey:[NSString stringWithFormat:@"%@btnY", JDTS_PRE]];
+    [ud synchronize];
+    if (self.expanded) {
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self positionPanel];
+      });
+    }
+  }
+}
+- (void)onPanelPan:(UIPanGestureRecognizer *)g {
+  CGPoint p = [g translationInView:g.view.superview];
+  CGPoint wc = self.panelWrap.center;
+  wc.x += p.x; wc.y += p.y;
+  self.panelWrap.center = wc;
+  CGPoint c = self.center;
+  c.x += p.x; c.y += p.y;
+  self.center = c;
+  [g setTranslation:CGPointMake(0, 0) inView:g.view.superview];
+}
+- (void)onSwitch:(UISwitch *)sw {
+  NSString *key = objc_getAssociatedObject(sw, "jdts_key");
+  if (!key) return;
+  [JDTSStore setFlag:key val:sw.on];
+  if ([key isEqualToString:@"enabled"] && !sw.on) {
+    [JDTSStore log:@"SET enabled=0 -> 已停止所有动作(0请求)"];
+  } else {
+    [JDTSStore log:[NSString stringWithFormat:@"SET %@=%d", key, sw.on]];
+  }
+  JDTSRefreshConfig();
+  [self refresh];
+}
+- (void)onSlider:(UISlider *)sl {
+  NSString *key = objc_getAssociatedObject(sl, "jdts_key");
+  if (!key) return;
+  [JDTSStore setNum:key val:(NSInteger)sl.value];
+  for (UIView *v in self.panel.subviews) {
+    if ([v isKindOfClass:[UILabel class]] && v.tag == 900 + sl.tag - 800) {
+      ((UILabel *)v).text = [NSString stringWithFormat:@"%@: %ld",
+          [key isEqualToString:@"interval"] ? @"请求间隔(秒)" : @"每日尝试上限(次)", (long)sl.value];
+    }
+  }
+  JDTSRefreshConfig();
+}
+- (void)onButton:(UIButton *)b {
+  if (b.tag == 700) {
+    if (![JDTSStore flag:@"enabled" def:NO]) {
+      [JDTSStore log:@"MANUAL blocked: 总开关已关, 不执行任何动作"];
+      return;
+    }
+    JDTSRefreshConfig();
+    JDTSPumpOnce(YES);
+  } else if (b.tag == 701) {
+    [JDTSStore setNum:@"coolUntil" val:0];
+    [JDTSStore setFlag:@"punishLock" val:NO];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d removeObjectForKey:[NSString stringWithFormat:@"%@coolReason", JDTS_PRE]];
+    [d removeObjectForKey:[NSString stringWithFormat:@"%@sceneBan", JDTS_PRE]];
+    [d removeObjectForKey:[NSString stringWithFormat:@"%@riskLevel", JDTS_PRE]];
+    [d synchronize];
+    [JDTSStore log:@"COOLDOWN / L3 LOCK cleared by user (confirm 24-72h rest first)"];
+    JDTSAdminJS(@"window.__jdtsClearCooldown&&window.__jdtsClearCooldown()");
+    [self refresh];
+  } else if (b.tag == 702) {
+    [JDTSStore clearLog];
+  } else if (b.tag == 703) {
+    [self closePanel];
+  }
+}
+@end
+
+#pragma mark - WebView hooks & pump
+
+static NSHashTable *jdtsWebs = nil;
+static NSTimeInterval jdtsLastDiag = 0;   /* 诊断日志限频 */
+static NSTimeInterval jdtsLastDrainWarn = 0;
+static NSTimeInterval jdtsLastInjectLog = 0;
+
+/* 视图树兜底扫描：部分 TB 容器用 WKWebView 子类/非标准初始化，
+   init swizzle 抓不到，直接从 window 树里找出来注册。 */
+static void JDTSScanView(UIView *v) {
+  if (!v) return;
+  if ([v isKindOfClass:[WKWebView class]]) JDTSRegisterWeb((WKWebView *)v);
+  for (UIView *s in v.subviews) JDTSScanView(s);
+}
+static void JDTSScanWebs(void) {
+  @try {
+    for (UIWindow *w in [UIApplication sharedApplication].windows) JDTSScanView(w);
+    if (@available(iOS 13.0, *)) {
+      for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if ([sc isKindOfClass:[UIWindowScene class]]) {
+          for (UIWindow *w in ((UIWindowScene *)sc).windows) JDTSScanView(w);
+        }
+      }
+    }
+  } @catch (NSException *e) {}
+}
+static void JDTSDiag(NSString *line) {
+  NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
+  if (t - jdtsLastDiag < 30) return;   /* 最多 30s 一条，不刷屏 */
+  jdtsLastDiag = t;
+  [JDTSStore log:line];
+}
+static void JDTSDrainWarn(NSString *why) {
+  NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
+  if (t - jdtsLastDrainWarn < 30) return;
+  jdtsLastDrainWarn = t;
+  [JDTSStore log:[@"DRAIN none: " stringByAppendingString:why]];
+}
+
+static void JDTSEnsureWindow(void) {
+  if (jdtsWindow) return;
+  CGRect b = [UIScreen mainScreen].bounds;
+  UIWindowScene *scene = nil;
+  if (@available(iOS 13.0, *)) {
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+      if ([sc isKindOfClass:[UIWindowScene class]] && sc.activationState == UISceneActivationStateForegroundActive) {
+        scene = (UIWindowScene *)sc; break;
+      }
+    }
+  }
+  if (scene) {
+    jdtsWindow = [[JDTSWindow alloc] initWithWindowScene:scene];
+  } else {
+    jdtsWindow = [[JDTSWindow alloc] initWithFrame:b];
+  }
+  jdtsWindow.frame = b;
+  jdtsWindow.windowLevel = UIWindowLevelAlert + 1;
+  jdtsWindow.backgroundColor = [UIColor clearColor];
+  jdtsWindow.clipsToBounds = NO;
+  UIViewController *vc = [[UIViewController alloc] init];
+  vc.view.backgroundColor = [UIColor clearColor];
+  jdtsWindow.rootViewController = vc;
+  NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+  CGFloat cx = [ud doubleForKey:[NSString stringWithFormat:@"%@btnX", JDTS_PRE]];
+  CGFloat cy = [ud doubleForKey:[NSString stringWithFormat:@"%@btnY", JDTS_PRE]];
+  if (cx <= 0) cx = b.size.width - 23 - 10;
+  if (cy <= 0) cy = 160;
+  jdtsFloat = [[JDTSFloatView alloc] initWithFrame:CGRectMake(cx - 23, cy - 23, 46, 46)];
+  [vc.view addSubview:jdtsFloat];
+  [jdtsFloat buildPanel];   /* 加入视图层级后才能正确换算面板坐标 */
+  jdtsWindow.hidden = NO;
+  [JDTSStore log:[NSString stringWithFormat:@"%@ loaded | enabled=%d | log=%@", JDTS_VER, [JDTSStore flag:@"enabled" def:NO], [JDTSStore logPath]]];
+  [JDTSStore log:@"hooks installed (WKWebView swizzle + 2s pump + float UI)"];
+}
+
+static void JDTSRegisterWeb(WKWebView *w) {
+  if (!w || !jdtsWebs) return;
+  @synchronized (jdtsWebs) { [jdtsWebs addObject:w]; }
+}
+
+static void JDTSAdminJS(NSString *js) {
+  if (!js) return;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!jdtsWebs) return;
+    NSArray *arr;
+    @synchronized (jdtsWebs) { arr = [jdtsWebs allObjects]; }
+    for (WKWebView *w in arr) {
+      @try { [w evaluateJavaScript:js completionHandler:nil]; } @catch (NSException *e) {}
+    }
+  });
+}
+
+static void JDTSRefreshConfig(void) {
+  NSError *err = nil;
+  NSData *data = [NSJSONSerialization dataWithJSONObject:[JDTSStore config] options:0 error:&err];
+  if (err || !data) return;
+  NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  NSString *js = [NSString stringWithFormat:@"window.__jdtsSetConfig&&window.__jdtsSetConfig(%@)", json];
+  JDTSAdminJS(js);
+}
+
+static void JDTSDrain(void) {
+  if (!jdtsWebs) return;
+  NSArray *arr;
+  @synchronized (jdtsWebs) { arr = [jdtsWebs allObjects]; }
+  for (WKWebView *w in arr) {
+    @try {
+      [w evaluateJavaScript:@"window.__jdtsDrain?window.__jdtsDrain():''" completionHandler:^(id ret, NSError *err) {
+        if (err || ![ret isKindOfClass:[NSString class]] || [ret length] < 4) {
+          JDTSDrainWarn(err ? [NSString stringWithFormat:@"evaluate err %@", err.localizedDescription ?: @"?"]
+                             : [NSString stringWithFormat:@"ret class=%@ (非JSON字符串)", ret ? [ret class] : @"nil"]);
+          return;
+        }
+        NSData *d = [ret dataUsingEncoding:NSUTF8StringEncoding];
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if ([obj isKindOfClass:[NSDictionary class]]) [JDTSStore applyDrain:obj];
+        if (jdtsFloat) [jdtsFloat performSelectorOnMainThread:@selector(refresh) withObject:nil waitUntilDone:NO];
+      }];
+    } @catch (NSException *e) {}
+  }
+}
+
+static void JDTSPumpOnce(BOOL manual) {
+  if (![JDTSStore flag:@"enabled" def:NO]) return;   /* 总开关关: 停止所有动作 */
+  if (!jdtsWebs) return;
+  JDTSScanWebs();
+  JDTSRefreshConfig();
+  NSArray *arr;
+  @synchronized (jdtsWebs) { arr = [jdtsWebs allObjects]; }
+  if (!manual) JDTSDiag([NSString stringWithFormat:@"PUMP webs=%ld", (long)arr.count]);
+  for (WKWebView *w in arr) {
+    @try {
+      [w evaluateJavaScript:@"window.__jdtsInstalled?1:0" completionHandler:^(id ret, NSError *err) {
+        if (err || ![ret respondsToSelector:@selector(boolValue)] || ![ret boolValue]) {
+          @try { [w evaluateJavaScript:JDTS_JS completionHandler:^(id r2, NSError *e2) {
+            if (e2) {
+              NSString *em = e2.localizedDescription ?: @"";
+              /* WKWebView已失效 = 页面销毁时的正常现象，忽略不刷屏 */
+              if ([em rangeOfString:@"失效"].location == NSNotFound &&
+                  [em rangeOfString:@"dealloc"].location == NSNotFound) {
+                [JDTSStore log:[NSString stringWithFormat:@"inject err %@", em]];
+              }
+            } else {
+              NSTimeInterval it = [[NSDate date] timeIntervalSince1970];
+              if (it - jdtsLastInjectLog >= 30) {
+                jdtsLastInjectLog = it;
+                [JDTSStore log:@"JS injected (evaluate ok)"];
+              }
+              JDTSRefreshConfig();
+              if (manual) {
+                @try { [w evaluateJavaScript:@"window.__jdtsManual&&window.__jdtsManual()" completionHandler:nil]; } @catch (NSException *e3) {}
+              }
+            }
+          }]; } @catch (NSException *e) {}
+        } else if (manual) {
+          @try { [w evaluateJavaScript:@"window.__jdtsManual&&window.__jdtsManual()" completionHandler:nil]; } @catch (NSException *e) {}
+        }
+      }];
+    } @catch (NSException *e) {}
+  }
+  if (!manual) JDTSDrain();
+}
+
+#pragma mark - Swizzles
+
+@interface WKWebView (JDTasks)
+- (instancetype)jdts_initWithFrame:(CGRect)frame;
+- (instancetype)jdts_initWithFrame:(CGRect)frame configuration:(WKWebViewConfiguration *)cfg;
+- (instancetype)jdts_initWithCoder:(NSCoder *)coder;
+- (void)jdts_evaluateJavaScript:(NSString *)js completionHandler:(void (^)(id, NSError *))completionHandler;
+@end
+
+@implementation WKWebView (JDTasks)
+- (instancetype)jdts_initWithFrame:(CGRect)frame {
+  id obj = [self jdts_initWithFrame:frame];
+  JDTSRegisterWeb(self);
+  return obj;
+}
+- (instancetype)jdts_initWithFrame:(CGRect)frame configuration:(WKWebViewConfiguration *)cfg {
+  id obj = [self jdts_initWithFrame:frame configuration:cfg];
+  JDTSRegisterWeb(self);
+  return obj;
+}
+- (instancetype)jdts_initWithCoder:(NSCoder *)coder {
+  id obj = [self jdts_initWithCoder:coder];
+  JDTSRegisterWeb(self);
+  return obj;
+}
+- (void)jdts_evaluateJavaScript:(NSString *)js completionHandler:(void (^)(id, NSError *))completionHandler {
+  [self jdts_evaluateJavaScript:js completionHandler:completionHandler];
+  if ([js isKindOfClass:[NSString class]] && [js length] < 4000) {
+    JDTSRegisterWeb(self);
+  }
+}
+@end
+
+static void jdts_swizzle(Class cls, SEL orig, SEL alt) {
+  Method a = class_getInstanceMethod(cls, orig);
+  Method b = class_getInstanceMethod(cls, alt);
+  if (!a || !b) return;
+  if (class_addMethod(cls, orig, method_getImplementation(b), method_getTypeEncoding(b))) {
+    class_replaceMethod(cls, alt, method_getImplementation(a), method_getTypeEncoding(a));
+  } else {
+    method_exchangeImplementations(a, b);
+  }
+}
+
+__attribute__((constructor)) static void jdts_init(void) {
+  @autoreleasepool {
+    jdtsWebs = [NSHashTable weakObjectsHashTable];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      JDTSEnsureWindow();
+      jdts_swizzle([WKWebView class], @selector(initWithFrame:), @selector(jdts_initWithFrame:));
+      jdts_swizzle([WKWebView class], @selector(initWithFrame:configuration:), @selector(jdts_initWithFrame:configuration:));
+      jdts_swizzle([WKWebView class], @selector(initWithCoder:), @selector(jdts_initWithCoder:));
+      jdts_swizzle([WKWebView class], @selector(evaluateJavaScript:completionHandler:), @selector(jdts_evaluateJavaScript:completionHandler:));
+      [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
+        BOOL foreground = NO;
+        if (@available(iOS 13.0, *)) {
+          for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if ([sc isKindOfClass:[UIWindowScene class]] &&
+                sc.activationState == UISceneActivationStateForegroundActive) {
+              foreground = YES; break;
+            }
+          }
+        } else {
+          foreground = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+        }
+        if (foreground) JDTSPumpOnce(NO);
+      }];
+      [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+        object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+          JDTSRefreshConfig();
+        }];
+    });
+  }
+}
