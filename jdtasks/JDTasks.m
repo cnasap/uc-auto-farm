@@ -22,7 +22,7 @@
 #import "JDTasks_JS.h"
 
 #define JDTS_PRE @"jdts_"
-#define JDTS_VER @"JDTasks v1.0 (iOS14.4) 京东保号任务"
+#define JDTS_VER @"JDTasks v1.1 (iOS14.4) 京东保号任务 [CFG桥接修复]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void JDTSAdminJS(NSString *js);
@@ -621,7 +621,13 @@ static void JDTSRefreshConfig(void) {
   NSData *data = [NSJSONSerialization dataWithJSONObject:[JDTSStore config] options:0 error:&err];
   if (err || !data) return;
   NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-  NSString *js = [NSString stringWithFormat:@"window.__jdtsSetConfig&&window.__jdtsSetConfig(%@)", json];
+  /* 必须传 JS 字符串字面量(JS 侧契约是 JSON.parse)。
+     旧版直接插对象字面量 -> JSON.parse 收到 "[object Object]" -> CFG err 刷屏且配置不生效。 */
+  NSString *esc = [[[json stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]
+                     stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]
+                     stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+  esc = [esc stringByReplacingOccurrencesOfString:@"\r" withString:@"\\r"];
+  NSString *js = [NSString stringWithFormat:@"window.__jdtsSetConfig&&window.__jdtsSetConfig(\"%@\")", esc];
   JDTSAdminJS(js);
 }
 
@@ -632,14 +638,20 @@ static void JDTSDrain(void) {
   for (WKWebView *w in arr) {
     @try {
       [w evaluateJavaScript:@"window.__jdtsDrain?window.__jdtsDrain():''" completionHandler:^(id ret, NSError *err) {
-        if (err || ![ret isKindOfClass:[NSString class]] || [ret length] < 4) {
-          JDTSDrainWarn(err ? [NSString stringWithFormat:@"evaluate err %@", err.localizedDescription ?: @"?"]
-                             : [NSString stringWithFormat:@"ret class=%@ (非JSON字符串)", ret ? [ret class] : @"nil"]);
+        if (err) {
+          JDTSDrainWarn([NSString stringWithFormat:@"evaluate err %@", err.localizedDescription ?: @"?"]);
           return;
         }
-        NSData *d = [ret dataUsingEncoding:NSUTF8StringEncoding];
+        /* 非 jd.com 或未注入 JS 的 WebView 会返回 ''，属正常现象，不再误报「非JSON字符串」。 */
+        NSString *s = [ret isKindOfClass:[NSString class]] ? (NSString *)ret : nil;
+        if (!s || [s length] < 4) return;
+        NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
         NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-        if ([obj isKindOfClass:[NSDictionary class]]) [JDTSStore applyDrain:obj];
+        if (![obj isKindOfClass:[NSDictionary class]]) {
+          JDTSDrainWarn(@"drain 返回非JSON内容");
+          return;
+        }
+        [JDTSStore applyDrain:obj];
         if (jdtsFloat) [jdtsFloat performSelectorOnMainThread:@selector(refresh) withObject:nil waitUntilDone:NO];
       }];
     } @catch (NSException *e) {}

@@ -1,7 +1,7 @@
 {
   "name": "JDTasks",
   "target": "京东 App (api.m.jd.com / jd.com H5)",
-  "version": "1.0",
+  "version": "1.1",
   "minos": "14.4.0",
   "reference_ui": "AntForestPort-v3.3.3-iOS14.dylib (AntForestSettingsPanel 每项独立开关)",
   "principle": "保号优先 / 少风控 / 再任务 / 真机WebView内执行",
@@ -21,11 +21,23 @@
     "beanHomeIconDoTask (flag=0/1)",
     "beanTaskList / beanDoTask (actionType=1/0, taskToken)"
   ],
-  "risk_codes": ["VH304", "TI120", "火爆", "人数较多", "captcha", "验证码"],
+  "risk_codes": [
+    "VH304",
+    "TI120",
+    "火爆",
+    "人数较多",
+    "captcha",
+    "验证码"
+  ],
   "forbidden": [
     "伪造浏览/点击埋点",
     "自动下单/评价/抽奖/抢兑",
     "绕过滑块验证码",
     "硬编码过时农场/话费 functionId (改为页面真实请求模板捕获复用)"
+  ],
+  "fixes": [
+    "__jdtsSetConfig 兼容对象/字符串两种传参(修复 CFG err Unexpected identifier \"object\")",
+    "lastAct 仅在配置变化时重置, 避免 2s pump 导致 tick 永不执行",
+    "drain 对未注入JS的WebView返回空串不再误报"
   ]
 }
