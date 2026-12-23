@@ -20,6 +20,7 @@
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
 static void TBWGPumpOnce(BOOL manual);
+static void TBWGRegisterWeb(WKWebView *w);
 
 #pragma mark - Store
 
@@ -509,6 +510,41 @@ static void TBWGRefreshConfig(void);
 #pragma mark - WebView hooks & pump
 
 static NSHashTable *tbwgWebs = nil;
+static NSTimeInterval tbwgLastDiag = 0;   /* 诊断日志限频 */
+static NSTimeInterval tbwgLastDrainWarn = 0;
+static NSTimeInterval tbwgLastInjectLog = 0;
+
+/* 视图树兜底扫描：部分 TB 容器用 WKWebView 子类/非标准初始化，
+   init swizzle 抓不到，直接从 window 树里找出来注册。 */
+static void TBWGScanView(UIView *v) {
+  if (!v) return;
+  if ([v isKindOfClass:[WKWebView class]]) TBWGRegisterWeb((WKWebView *)v);
+  for (UIView *s in v.subviews) TBWGScanView(s);
+}
+static void TBWGScanWebs(void) {
+  @try {
+    for (UIWindow *w in [UIApplication sharedApplication].windows) TBWGScanView(w);
+    if (@available(iOS 13.0, *)) {
+      for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if ([sc isKindOfClass:[UIWindowScene class]]) {
+          for (UIWindow *w in ((UIWindowScene *)sc).windows) TBWGScanView(w);
+        }
+      }
+    }
+  } @catch (NSException *e) {}
+}
+static void TBWGDiag(NSString *line) {
+  NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
+  if (t - tbwgLastDiag < 30) return;   /* 最多 30s 一条，不刷屏 */
+  tbwgLastDiag = t;
+  [TBWGStore log:line];
+}
+static void TBWGDrainWarn(NSString *why) {
+  NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
+  if (t - tbwgLastDrainWarn < 30) return;
+  tbwgLastDrainWarn = t;
+  [TBWGStore log:[@"DRAIN none: " stringByAppendingString:why]];
+}
 
 static void TBWGEnsureWindow(void) {
   if (tbwgWindow) return;
@@ -579,7 +615,11 @@ static void TBWGDrain(void) {
   for (WKWebView *w in arr) {
     @try {
       [w evaluateJavaScript:@"window.__tbwtDrain?window.__tbwtDrain():''" completionHandler:^(id ret, NSError *err) {
-        if (err || ![ret isKindOfClass:[NSString class]] || [ret length] < 4) return;
+        if (err || ![ret isKindOfClass:[NSString class]] || [ret length] < 4) {
+          TBWGDrainWarn(err ? [NSString stringWithFormat:@"evaluate err %@", err.localizedDescription ?: @"?"]
+                             : [NSString stringWithFormat:@"ret class=%@ (非JSON字符串)", ret ? [ret class] : @"nil"]);
+          return;
+        }
         NSData *d = [ret dataUsingEncoding:NSUTF8StringEncoding];
         NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
         if ([obj isKindOfClass:[NSDictionary class]]) [TBWGStore applyDrain:obj];
@@ -591,9 +631,11 @@ static void TBWGDrain(void) {
 
 static void TBWGPumpOnce(BOOL manual) {
   if (!tbwgWebs) return;
+  TBWGScanWebs();
   TBWGRefreshConfig();
   NSArray *arr;
   @synchronized (tbwgWebs) { arr = [tbwgWebs allObjects]; }
+  if (!manual) TBWGDiag([NSString stringWithFormat:@"PUMP webs=%ld", (long)arr.count]);
   for (WKWebView *w in arr) {
     @try {
       [w evaluateJavaScript:@"window.__tbwtInstalled?1:0" completionHandler:^(id ret, NSError *err) {
@@ -607,6 +649,11 @@ static void TBWGPumpOnce(BOOL manual) {
                 [TBWGStore log:[NSString stringWithFormat:@"inject err %@", em]];
               }
             } else {
+              NSTimeInterval it = [[NSDate date] timeIntervalSince1970];
+              if (it - tbwgLastInjectLog >= 30) {
+                tbwgLastInjectLog = it;
+                [TBWGStore log:@"JS injected (evaluate ok)"];
+              }
               TBWGRefreshConfig();
               if (manual) {
                 @try { [w evaluateJavaScript:@"window.__tbwtManual&&window.__tbwtManual()" completionHandler:nil]; } @catch (NSException *e3) {}
