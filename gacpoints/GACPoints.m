@@ -109,12 +109,10 @@ static void GACPRegisterWeb(WKWebView *w);
 }
 + (NSDictionary *)config {
   return @{
-    @"enabled": @([self flag:@"enabled" def:YES]),
-    @"sign":    @([self flag:@"sign" def:YES]),
-    @"points":  @([self flag:@"points" def:YES]),
-    @"blind":   @([self flag:@"blind" def:NO]),
-    @"interval":@([self num:@"interval" def:8]),
-    @"dailyCap":@([self num:@"dailyCap" def:20])
+    @"enabled":    @([self flag:@"enabled" def:YES]),
+    @"sign":       @([self flag:@"sign" def:YES]),
+    @"dailyTryCap":@([self num:@"dailyTryCap" def:2]),
+    @"interval":   @(8)
   };
 }
 + (void)applyDrain:(NSDictionary *)d {
@@ -321,10 +319,8 @@ static void GACPRefreshConfig(void);
   [self.panel addSubview:self.detailLabel]; y += 62;
 
   NSArray *items = @[
-    @{@"key": @"enabled", @"label": @"静默签到（默认开）"},
-    @{@"key": @"sign",    @"label": @"每日签到(G豆)"},
-    @{@"key": @"points",  @"label": @"积分任务(仅可领)"},
-    @{@"key": @"blind",   @"label": @"盲盒签到只读查询"}
+    @{@"key": @"enabled", @"label": @"总开关(默认开,关=全停)"},
+    @{@"key": @"sign",    @"label": @"每日静默签到"}
   ];
   for (NSDictionary *it in items) {
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 28)];
@@ -333,7 +329,7 @@ static void GACPRefreshConfig(void);
     l.font = [UIFont systemFontOfSize:12];
     [self.panel addSubview:l];
     UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, y, 51, 31)];
-    sw.on = [GACPStore flag:it[@"key"] def:[it[@"key"] isEqualToString:@"sign"] || [it[@"key"] isEqualToString:@"points"]];
+    sw.on = [GACPStore flag:it[@"key"] def:YES];
     sw.tag = [it[@"key"] hash] & 0xFFFF;
     objc_setAssociatedObject(sw, "gacp_key", it[@"key"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [sw addTarget:self action:@selector(onSwitch:) forControlEvents:UIControlEventValueChanged];
@@ -341,24 +337,20 @@ static void GACPRefreshConfig(void);
     y += 36;
   }
   y += 6;
-  for (int i = 0; i < 2; i++) {
-    BOOL isInterval = (i == 0);
-    NSString *key = isInterval ? @"interval" : @"dailyCap";
-    NSInteger def = isInterval ? 8 : 20;
-    NSInteger lo = isInterval ? 6 : 5;
-    NSInteger hi = isInterval ? 60 : 60;
+  {
+    NSString *key = @"dailyTryCap";
+    NSInteger def = 2, lo = 1, hi = 5;
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 20)];
-    l.text = [NSString stringWithFormat:@"%@: %ld（%ld-%ld）",
-              isInterval ? @"最小间隔(秒)" : @"每日上限(次)",
+    l.text = [NSString stringWithFormat:@"每日尝试上限: %ld（%ld-%ld,防黑号）",
               (long)[GACPStore num:key def:def], (long)lo, (long)hi];
     l.textColor = [UIColor whiteColor];
     l.font = [UIFont systemFontOfSize:11];
-    l.tag = 900 + i;
+    l.tag = 900;
     [self.panel addSubview:l];
     UISlider *sl = [[UISlider alloc] initWithFrame:CGRectMake(14, y + 22, w - 28, 24)];
     sl.minimumValue = lo; sl.maximumValue = hi;
     sl.value = [GACPStore num:key def:def];
-    sl.tag = 800 + i;
+    sl.tag = 800;
     objc_setAssociatedObject(sl, "gacp_key", key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [sl addTarget:self action:@selector(onSlider:) forControlEvents:UIControlEventValueChanged];
     [self.panel addSubview:sl];
@@ -471,7 +463,11 @@ static void GACPRefreshConfig(void);
   NSString *key = objc_getAssociatedObject(sw, "gacp_key");
   if (!key) return;
   [GACPStore setFlag:key val:sw.on];
-  [GACPStore log:[NSString stringWithFormat:@"SET %@=%d", key, sw.on]];
+  if ([key isEqualToString:@"enabled"] && !sw.on) {
+    [GACPStore log:@"SET enabled=0 -> 已停止所有动作(静默签到/抓token/JS注入/网络请求)"];
+  } else {
+    [GACPStore log:[NSString stringWithFormat:@"SET %@=%d", key, sw.on]];
+  }
   GACPRefreshConfig();
   [self refresh];
 }
@@ -481,14 +477,17 @@ static void GACPRefreshConfig(void);
   [GACPStore setNum:key val:(NSInteger)sl.value];
   for (UIView *v in self.panel.subviews) {
     if ([v isKindOfClass:[UILabel class]] && v.tag == 900 + sl.tag - 800) {
-      ((UILabel *)v).text = [NSString stringWithFormat:@"%@: %ld",
-          [key isEqualToString:@"interval"] ? @"最小间隔(秒)" : @"每日上限(次)", (long)sl.value];
+      ((UILabel *)v).text = [NSString stringWithFormat:@"每日尝试上限: %ld（1-5,防黑号）", (long)sl.value];
     }
   }
   GACPRefreshConfig();
 }
 - (void)onButton:(UIButton *)b {
   if (b.tag == 700) {
+    if (![GACPStore flag:@"enabled" def:YES]) {
+      [GACPStore log:@"MANUAL blocked: 总开关已关, 不执行任何动作"];
+      return;
+    }
     GACPRefreshConfig();
     GACPPumpOnce(YES);
   } else if (b.tag == 701) {
@@ -594,6 +593,7 @@ static void GACPRegisterWeb(WKWebView *w) {
 
 static NSTimeInterval gacpLastAuthCap = 0;
 static NSTimeInterval gacpLastSignTry = 0;
+static NSTimeInterval gacpLastWaitLog = 0;
 static BOOL gacpSignBusy = NO;
 
 static NSString *GACPDateStr(void) {
@@ -639,6 +639,10 @@ static void GACPCool(NSInteger minutes, NSString *reason) {
 
 /* 从任意 gacmotor.com WebView 抓真机 accessToken / UA; 不依赖页面路由 */
 static void GACPCaptureAuth(void) {
+  if (![GACPStore flag:@"enabled" def:YES]) return;   /* 总开关关: 0 动作 */
+  /* 今日已完成签到: 不再抓 token/UA, 0 动作 */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey:
+        [NSString stringWithFormat:@"%@signDate", GACP_PRE]] isEqualToString:GACPDateStr()]) return;
   NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
   if (t - gacpLastAuthCap < 8) return;
   gacpLastAuthCap = t;
@@ -717,21 +721,57 @@ forHTTPHeaderField:@"Referer"];
   }] resume];
 }
 
-/* 打开 APP 静默签到: signStatus -> getRiskLevelCommon -> submitHc -> 复查 */
+/* 打开 APP 静默签到: signStatus -> getRiskLevelCommon -> submitHc -> 复查
+ * 防黑号: 每天最多尝试 dailyTryCap 次(默认2), 达到后当日 0 请求; 失败即冷却 */
 static void GACPSilentSign(void) {
-  if (![GACPStore flag:@"enabled" def:YES]) return;     /* 默认开启, 无需用户点开关 */
+  if (![GACPStore flag:@"enabled" def:YES]) return;     /* 总开关关=停全部 */
   if (![GACPStore flag:@"sign" def:YES]) return;
   if (gacpSignBusy || GACPCooled()) return;
   NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
   if (t - gacpLastSignTry < 300) return;                 /* 5分钟内不重复尝试 */
   NSString *tk = GACPToken();
-  if (tk.length < 20) return;                            /* 还没拿到真机 token, 等下轮 */
+  if (tk.length < 20) {                                  /* 未登录/拿不到token: 静默等待, 不刷屏 */
+    if (t - gacpLastWaitLog >= 1800) {
+      gacpLastWaitLog = t;
+      [GACPStore log:@"SILENT waiting: 无真机登录态(token缺失), 0 请求"];
+    }
+    return;
+  }
   NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
   NSString *today = GACPDateStr();
-  if ([[ud stringForKey:[NSString stringWithFormat:@"%@signDate", GACP_PRE]] isEqualToString:today]) return;
+  if ([[ud stringForKey:[NSString stringWithFormat:@"%@signDate", GACP_PRE]] isEqualToString:today]) {
+    if (t - gacpLastWaitLog >= 3600) {
+      gacpLastWaitLog = t;
+      [GACPStore log:@"SILENT 今日已完成并记录, 后续 0 请求"];
+    }
+    return;
+  }
+  /* 每日尝试次数闸门: 无论打开 APP 多少次, 当天最多发 dailyTryCap 次签到链 */
+  NSInteger cap = [GACPStore num:@"dailyTryCap" def:2];
+  if (cap < 1) cap = 1;
+  if (cap > 5) cap = 5;
+  NSString *tryKey = [NSString stringWithFormat:@"%@tryDate", GACP_PRE];
+  NSString *cntKey = [NSString stringWithFormat:@"%@tryCount", GACP_PRE];
+  NSInteger tried = 0;
+  if ([[ud stringForKey:tryKey] isEqualToString:today]) {
+    tried = [ud integerForKey:cntKey];
+  } else {
+    tried = 0;
+    [ud setObject:today forKey:tryKey];
+  }
+  if (tried >= cap) {
+    if (t - gacpLastWaitLog >= 1800) {
+      gacpLastWaitLog = t;
+      [GACPStore log:[NSString stringWithFormat:@"SILENT 今日已尝试 %ld/%ld 次上限, 停止(防黑号)", (long)tried, (long)cap]];
+    }
+    return;
+  }
+  tried++;
+  [ud setInteger:tried forKey:cntKey];
+  [ud synchronize];
   gacpSignBusy = YES;
   gacpLastSignTry = t;
-  [GACPStore log:@"SILENT 开始静默签到检查"];
+  [GACPStore log:[NSString stringWithFormat:@"SILENT 开始静默签到检查 (今日第%ld/%ld次)", (long)tried, (long)cap]];
 
   GACPRequest(@"GET", @"/app-api/sign/signStatus", nil, ^(NSDictionary *j) {
     NSString *code = [NSString stringWithFormat:@"%@", j[@"resultCode"] ?: @""];
@@ -745,9 +785,10 @@ static void GACPSilentSign(void) {
         [GACPStore log:@"SILENT token 失效, 已清除等待真机重新登录"];
       } else if ([msg rangeOfString:@"RGV587"].location != NSNotFound ||
                  [msg rangeOfString:@"挤爆"].location != NSNotFound) {
-        GACPCool(60, @"signStatus 风控");
+        GACPCool(240, @"signStatus 风控");
       } else {
-        [GACPStore log:[NSString stringWithFormat:@"SILENT signStatus 异常 %@ %@", code, msg]];
+        [GACPStore log:[NSString stringWithFormat:@"SILENT signStatus 异常 %@ %@ -> 冷却60分", code, msg]];
+        GACPCool(60, @"signStatus 异常");
       }
       return;
     }
@@ -755,7 +796,7 @@ static void GACPSilentSign(void) {
       [ud setObject:today forKey:[NSString stringWithFormat:@"%@signDate", GACP_PRE]];
       [ud synchronize];
       gacpSignBusy = NO;
-      [GACPStore log:@"SILENT 今日已签到 (服务端去重), 静默完成"];
+      [GACPStore log:@"SILENT 查状态=今日已签到 (服务端去重), 已记录, 后续 0 请求"];
       return;
     }
     GACPRequest(@"GET", @"/app-api/common/hcRiskControl/getRiskLevelCommon?eventId=signIn", nil, ^(NSDictionary *rj) {
@@ -765,7 +806,8 @@ static void GACPSilentSign(void) {
       NSString *capt = [NSString stringWithFormat:@"%@", rd[@"captchaId"] ?: @""];
       if (![[NSString stringWithFormat:@"%@", rj[@"resultCode"] ?: @""] isEqualToString:@"0"] || reqid.length < 4) {
         gacpSignBusy = NO;
-        [GACPStore log:@"SILENT 风控接口异常, 跳过本次"];
+        [GACPStore log:@"SILENT 风控接口异常, 跳过本次 -> 冷却60分"];
+        GACPCool(60, @"风控接口异常");
         return;
       }
       if ([lv isEqualToString:@"highRiskLevel"] || [lv isEqualToString:@"mediumRiskLevel"]) {
@@ -784,6 +826,8 @@ static void GACPSilentSign(void) {
               [sm rangeOfString:@"挤爆" options:NSCaseInsensitiveSearch].location != NSNotFound ||
               [sm rangeOfString:@"captcha" options:NSCaseInsensitiveSearch].location != NSNotFound) {
             GACPCool(1440, @"submitHc 风控");
+          } else {
+            GACPCool(60, @"submitHc 失败");
           }
           [GACPStore log:[NSString stringWithFormat:@"SILENT submitHc 失败 %@ %@", scode, sm]];
           return;
@@ -794,10 +838,11 @@ static void GACPSilentSign(void) {
           if (ok) {
             [ud setObject:today forKey:[NSString stringWithFormat:@"%@signDate", GACP_PRE]];
             [ud synchronize];
-            [GACPStore log:[NSString stringWithFormat:@"SILENT 签到OK 连续%@天 奖励+%@G豆 (真机WebView环境)",
+            [GACPStore log:[NSString stringWithFormat:@"SILENT 签到OK 连续%@天 奖励+%@G豆 (真机WebView环境), 已记录, 后续 0 请求",
                             sd[@"dayCount"] ?: @"?", sd[@"operationValue"] ?: @"?"]];
           } else {
-            [GACPStore log:@"SILENT submitHc 返回0但复查未签到"];
+            [GACPStore log:@"SILENT submitHc 返回0但复查未签到 -> 冷却60分"];
+            GACPCool(60, @"签到未生效");
           }
         });
       });
@@ -827,6 +872,7 @@ static void GACPRefreshConfig(void) {
 }
 
 static void GACPDrain(void) {
+  if (![GACPStore flag:@"enabled" def:YES]) return;
   if (!gacpWebs) return;
   NSArray *arr;
   @synchronized (gacpWebs) { arr = [gacpWebs allObjects]; }
@@ -848,6 +894,10 @@ static void GACPDrain(void) {
 }
 
 static void GACPPumpOnce(BOOL manual) {
+  if (![GACPStore flag:@"enabled" def:YES]) return;   /* 总开关关: 全部停止, 不抓token/不注入/不请求 */
+  /* 今日已签到并记录: 后续打开 APP 0 请求、0 JS 注入 */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey:
+        [NSString stringWithFormat:@"%@signDate", GACP_PRE]] isEqualToString:GACPDateStr()]) return;
   if (!gacpWebs) return;
   GACPCaptureAuth();
   GACPSilentSign();
@@ -956,15 +1006,20 @@ __attribute__((constructor)) static void gacp_init(void) {
         }
         if (foreground) GACPPumpOnce(NO);
       }];
-      /* 打开/切回 APP 即静默签到(无需点任何开关) */
+      /* 打开/切回 APP 即静默签到(无需点任何开关); 今日已完成时 0 动作 */
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        GACPScanWebs(); GACPCaptureAuth(); GACPSilentSign();
+        GACPPumpOnce(NO);
+        GACPSilentSign();
       });
       [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+          if (![GACPStore flag:@"enabled" def:YES]) return;
+          if ([[[NSUserDefaults standardUserDefaults] stringForKey:
+                [NSString stringWithFormat:@"%@signDate", GACP_PRE]] isEqualToString:GACPDateStr()]) return;
           GACPRefreshConfig();
           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            GACPScanWebs(); GACPCaptureAuth(); GACPSilentSign();
+            GACPPumpOnce(NO);
+            GACPSilentSign();
           });
         }];
     });
