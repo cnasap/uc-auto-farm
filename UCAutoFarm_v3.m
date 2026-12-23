@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.75';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.76';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -931,7 +931,7 @@ static NSString *QKInjectJS(void) {
     @"if(A.skipped&&A.skipped.length){s+='-- 已跳过任务 '+A.skipped.length+' 个 --\\n';for(var si=0;si<A.skipped.length&&si<8;si++){s+='- '+A.skipped[si].n+' ('+A.skipped[si].why+')\\n';}}\n"
     @"return s;\n"
     @"}catch(e){return 'UI ERR '+e;}};\n"
-    @"function domClickBtn(kw){try{var els=document.querySelectorAll('div,span,button,a,p');for(var i=0;i<els.length;i++){var e=els[i];var tx=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();if(tx==='去完成'&&e.children.length<=1){var p=e.parentElement;for(var k=0;k<4&&p;k++){var pt=(p.innerText||'').replace(/\\s+/g,' ');if(pt.indexOf(kw)>=0){try{if(e.scrollIntoView)e.scrollIntoView({block:'center'});}catch(x){}try{e.click();}catch(x){}return true;}p=p.parentElement;}}}}catch(e){}return false;}\n"
+    @"function domClickBtn(kw){try{var els=document.querySelectorAll('div,span,button,a,p');var BADJ=/下载|安装|体验|浏览\\d*秒|前往|打开|注册|预约|试玩/;for(var i=0;i<els.length;i++){var e=els[i];var tx=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();if(tx==='去完成'&&e.children.length<=1){var p=e.parentElement;for(var k=0;k<4&&p;k++){var pt=(p.innerText||'').replace(/\\s+/g,' ');if(BADJ.test(pt)){break;}if(pt.indexOf(kw)>=0){try{if(e.scrollIntoView)e.scrollIntoView({block:'center'});}catch(x){}try{e.click();}catch(x){}return true;}p=p.parentElement;}}}}catch(e){}return false;}\n"
     @"function ucCoinDomStep(){try{if(window.__qkafCoin===0){return;}if(riskCoolLeft('coin')>0){return;}if(!adPaceAllow('coin')){return;}var nx=Number(lsGet('ucaf_cdom_next','0'))||0;if(Date.now()<nx){return;}var day=todayStr();var ck='ucaf_cdom_'+day;var cnt=Number(lsGet(ck,'0'))||0;if(cnt>=80){if(!A.cdomCap){A.cdomCap=1;P('COINDOM cap 80 reached');}return;}var kws=['看视频轻松赚元宝','看视频赚元宝'];var hit='';for(var i=0;i<kws.length&&!hit;i++){if(domClickBtn(kws[i])){hit=kws[i];}}if(hit){adPaceMark();lsSet(ck,String(cnt+1));lsSet('ucaf_cdom_next',String(Date.now()+22000+Math.floor(Math.random()*12000)));P('COINDOM video click ['+hit+'] #'+(cnt+1)+'/80 url='+String(location.href||'').slice(0,80));setTimeout(function(){try{var tx10=String(document.body.innerText||'').replace(/\\s+/g,' ');var m11=tx10.match(/看视频[^ ]{0,10}\\(?\\d+\\/\\d+\\)?/);P('COINDOM after 6s row :: '+(m11?m11[0]:tx10.slice(0,60)));}catch(e){}},6000);setTimeout(function(){try{if(window.__qkafEnabled===0){return;}if(!isCoin()){var wf=lsGet('ucaf_wfurl','')||'https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true&compass_params=name:uclitewelfarenew';P('COINDOM return to walfare from '+String(location.href||'').slice(0,60));location.href=wf;}}catch(e){}},8000);}}catch(e){P('COINDOM err '+String(e).slice(0,80));}}\n"
     @"function farmAdStep(){try{if(window.__qkafFarm===0){return;}if(riskCoolLeft('farm')>0){return;}if(!adPaceAllow('farm')){return;}var nx=Number(lsGet('ucaf_fad_next','0'))||0;if(Date.now()<nx){return;}var day=todayStr();var ck='ucaf_fad_'+day;var st={};try{st=JSON.parse(lsGet(ck,'{}')||'{}');}catch(e){st={};}var kw=['看视频得巨额肥料','看视频得大额肥料','浏览广告赚肥料'];var acted='';for(var q=0;q<kw.length&&!acted;q++){var key=String.fromCharCode(97+q);if(Number(st[key]||0)<10&&domClickBtn(kw[q])){st[key]=Number(st[key]||0)+1;acted=kw[q]+' '+st[key]+'/10';}}if(!acted){var nB=Number(st.b||0);if(nB<10){var els=document.querySelectorAll('div,span,p,a');for(var i=0;i<els.length&&!acted;i++){var e=els[i];if(e.children.length>2){continue;}var tx=(e.innerText||'').replace(/\\s+/g,' ').trim();if(tx.length<16&&/看视频\\s*[（(]\\s*\\d+\\s*\\/\\s*\\d+/.test(tx)){var cl=e.closest('[class]')||e;try{if(cl.click)cl.click();if(e.click)e.click();}catch(x){}st.b=nB+1;acted='bubble ['+tx+'] '+st.b+'/10';}}}}if(acted){adPaceMark();lsSet(ck,JSON.stringify(st));lsSet('ucaf_fad_next',String(Date.now()+10000+Math.floor(Math.random()*6000)));lsSet('ucaf_farmurl',String(FARM_URL));P('FARMAD click '+acted);setTimeout(function(){try{if(window.__qkafEnabled===0){return;}if(!isFarm()){var fu=lsGet('ucaf_farmurl','')||FARM_URL;P('FARMAD return to farm from '+String(location.href||'').slice(0,70));location.href=fu;}}catch(e){}},6500);}}catch(e){P('FARMAD err '+String(e).slice(0,80));}}\n"
     @"function ucAdPageSkip(){try{var h=String(location.href||'');var ad=/ad[sx]?\\.|tanx|pangolin|snssdk|e\\.qq\\.com|gdt|kuaishou|sigmob|mintegral|applovin|doubleclick|googleads|adsystem|vctranscode|qhtmlext/i.test(h);if(!ad){var bx=document.body?String(document.body.innerText||'').slice(0,300):'';if(/跳过/.test(bx)&&/广告|跳过/.test(bx)&&bx.length<120){ad=true;}}if(!ad){return false;}var els=document.querySelectorAll('button,a,div,span,p');for(var i=0;i<els.length&&i<500;i++){var el=els[i];var t=String(el.innerText||el.textContent||'').replace(/\\s+/g,'').slice(0,8);var pri=/^(跳过|跳过广告|Skip|SKIP)/.test(t)?2:(/^(关闭|关闭广告|×|X)/.test(t)?1:(/^(直接退出|残忍离开|残忍退出|坚持退出|立即退出|确定退出|确认退出|退出)/.test(t)?3:0));if(pri){try{el.click();}catch(e){}if(!ucAdPageSkip._t||Date.now()-ucAdPageSkip._t>3000){ucAdPageSkip._t=Date.now();P('ADSKIP web click \"'+t+'\" url='+h.slice(0,50));}return true;}}return false;}catch(e){return false;}}\n"
@@ -1006,6 +1006,48 @@ static BOOL QKViewInAdContext(UIView *v) {
     }
     return NO;
 }
+static BOOL QKHasWebViewIn(UIView *v) {
+    if ([v isKindOfClass:[WKWebView class]]) return YES;
+    if (v.subviews.count == 0) return NO;
+    NSMutableArray *st = [NSMutableArray arrayWithObject:v];
+    int g = 0;
+    while (st.count && g++ < 400) {
+        UIView *x = [st lastObject]; [st removeLastObject];
+        if ([x isKindOfClass:[WKWebView class]]) return YES;
+        for (UIView *c in x.subviews) [st addObject:c];
+    }
+    return NO;
+}
+static UIViewController *QKDeepTopVC(UIViewController *vc, int depth) {
+    if (!vc || depth > 12) return vc;
+    UIViewController *last = vc;
+    while (last.presentedViewController) last = last.presentedViewController;
+    if (last != vc) return QKDeepTopVC(last, depth + 1);
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        UINavigationController *n = (UINavigationController *)vc;
+        if (n.viewControllers.count) return QKDeepTopVC(n.viewControllers.lastObject, depth + 1);
+    }
+    if ([vc isKindOfClass:[UITabBarController class]]) {
+        UITabBarController *t = (UITabBarController *)vc;
+        if (t.selectedViewController) return QKDeepTopVC(t.selectedViewController, depth + 1);
+    }
+    for (UIViewController *c in vc.childViewControllers) {
+        if (c.view.window && !c.view.hidden) { UIViewController *r = QKDeepTopVC(c, depth + 1); if (r) return r; }
+    }
+    return vc;
+}
+static UIViewController *QKTopVCAnyWindow(UIWindow **outWin) {
+    UIViewController *best = nil; UIWindow *bw = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (!w.rootViewController || w.hidden || w.alpha < 0.05) continue;
+        if (w.bounds.size.width < 50) continue;
+        UIViewController *t = QKDeepTopVC(w.rootViewController, 0);
+        if (t) { best = t; bw = w; }
+    }
+    if (outWin) *outWin = bw;
+    return best;
+}
+static BOOL QKClassLooksLikeAd(NSString *cls);
 static BOOL QKAdContextActive(void) {
     if (![NSThread isMainThread]) return NO;
     UIWindow *kw = nil;
@@ -1140,21 +1182,68 @@ static void QKTrySkipAd(void) {
         if (!stuckAt) stuckAt = nowT;
         if (nowT - lastDump > 20) {
             lastDump = nowT;
-            QKLog([NSString stringWithFormat:@"[ADSKIP] no-btn dump(wins=%d %@): %@", (int)wins.count, [winDump componentsJoinedByString:@","], [dump componentsJoinedByString:@" ; "]]);
+            UIViewController *tv = QKTopVCAnyWindow(nil);
+            NSString *vcChain = tv ? NSStringFromClass([tv class]) : @"nil";
+            if (tv.parentViewController) vcChain = [NSString stringWithFormat:@"%@<-%@", vcChain, NSStringFromClass([tv.parentViewController class])];
+            QKLog([NSString stringWithFormat:@"[ADSKIP] no-btn dump(wins=%d topvc=%@ %@): %@", (int)wins.count, vcChain, [winDump componentsJoinedByString:@","], [dump componentsJoinedByString:@" ; "]]);
         }
-        if (nowT - stuckAt > 12) {
+        if (nowT - stuckAt > 8) {
             stuckAt = nowT;
-            UIViewController *target = nil;
+            /* --- v3.76: 激励任务墙（去完成/完成得）——原生遮罩，直接隐藏 --- */
+            NSMutableArray *wallRows = [NSMutableArray array];
             for (UIWindow *w in [UIApplication sharedApplication].windows) {
-                UIViewController *r = w.rootViewController;
-                if (!r || w.hidden) continue;
-                UIViewController *p = r;
+                if (w.hidden || w.alpha < 0.05 || w.bounds.size.width < 50) continue;
+                NSMutableArray *st2 = [NSMutableArray arrayWithObject:w];
+                int g2 = 0;
+                while (st2.count && g2++ < 1500) {
+                    UIView *x = [st2 lastObject]; [st2 removeLastObject];
+                    for (UIView *c in x.subviews) [st2 addObject:c];
+                    if (x.hidden || x.alpha < 0.05) continue;
+                    NSString *tx = QKViewText(x);
+                    if (!tx.length) continue;
+                    if ([tx containsString:@"去完成"] || [tx containsString:@"完成得"] || [tx containsString:@"下载并安装"] || [tx containsString:@"立即下载"]) {
+                        if (wallRows.count < 40) [wallRows addObject:x];
+                    }
+                }
+            }
+            if (wallRows.count >= 2) {
+                UIView *anc = wallRows.firstObject;
+                for (UIView *r2 in wallRows) {
+                    UIView *a = anc;
+                    NSMutableSet *chain = [NSMutableSet set];
+                    while (a) { [chain addObject:[NSValue valueWithNonretainedObject:a]]; a = a.superview; }
+                    UIView *b = r2;
+                    while (b && ![chain containsObject:[NSValue valueWithNonretainedObject:b]]) b = b.superview;
+                    if (b) anc = b;
+                }
+                UIView *hold = nil; UIView *cur2 = anc;
+                int up2 = 0;
+                while (cur2 && up2++ < 20) {
+                    if (![cur2 isKindOfClass:[UIWindow class]] && !QKHasWebViewIn(cur2)) hold = cur2;
+                    cur2 = cur2.superview;
+                }
+                if (hold && hold != (UIView *)hold.window) {
+                    CGRect hf = hold.frame;
+                    hold.hidden = YES;
+                    if (qkAdSkipLogAt == 0 || nowT - qkAdSkipLogAt > 1) { qkAdSkipLogAt = nowT; }
+                    QKLog([NSString stringWithFormat:@"[ADSKIP] wall hide %@ rows=%d %.0fx%.0f", NSStringFromClass([hold class]), (int)wallRows.count, hf.size.width, hf.size.height]);
+                    return;
+                }
+                QKLog([NSString stringWithFormat:@"[ADSKIP] wall found rows=%d but no hidable ancestor(anc=%@)", (int)wallRows.count, anc ? NSStringFromClass([anc class]) : @"nil"]);
+            }
+            UIViewController *target = nil;
+            UIWindow *twin = nil;
+            UIViewController *deep = QKTopVCAnyWindow(&twin);
+            if (deep) {
+                UIViewController *p = deep;
                 while (p.presentedViewController) p = p.presentedViewController;
-                if (p != r) target = p;
+                if (p.presentingViewController) target = p;
+                else if (p.parentViewController && p != p.parentViewController) target = p;
             }
             if (target) {
                 [target dismissViewControllerAnimated:NO completion:nil];
-                QKLog([NSString stringWithFormat:@"[ADSKIP] fallback dismiss %@", NSStringFromClass([target class])]);
+                if (target.navigationController && target.navigationController.viewControllers.count > 1) [target.navigationController popViewControllerAnimated:NO];
+                QKLog([NSString stringWithFormat:@"[ADSKIP] fallback dismiss %@ (parent=%@ nav=%d)", NSStringFromClass([target class]), target.parentViewController ? NSStringFromClass([target.parentViewController class]) : @"nil", (int)(target.navigationController ? target.navigationController.viewControllers.count : 0)]);
             } else {
                 UIWindow *mw = [UIApplication sharedApplication].windows.firstObject;
                 UINavigationController *nc = mw.rootViewController.navigationController;
@@ -1218,7 +1307,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.75 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.76 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
