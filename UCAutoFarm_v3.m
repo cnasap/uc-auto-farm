@@ -174,31 +174,53 @@ static long qkHdrCL(const char *h) {
     return 0;
 }
 
+static NSString *qkSignDbg = @"";
 static NSString *qkSignOne(NSString *text, NSString *salt) {
-    __block NSString *jsres = @"";
+    __block NSString *out = @"";
+    __block NSString *dbg = @"";
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_main_queue(), ^{
-        WKWebView *best = nil;
-        for (WKWebView *wv in [qkWebViews allObjects]) { if (wv.window && !wv.hidden) { best = wv; break; } }
-        if (!best) for (WKWebView *wv in [qkWebViews allObjects]) { best = wv; break; }
-        if (!best) { dispatch_semaphore_signal(sem); return; }
-        NSString *js = [NSString stringWithFormat:@"(function(){try{window.__qkSignRes='';}catch(e){}try{window.ucapi.invoke('spam.sign',{text:%@,salt:%@,success:function(r){try{window.__qkSignRes=(typeof r==='string')?r:JSON.stringify(r);}catch(e){window.__qkSignRes='';}},fail:function(e){window.__qkSignRes='FAIL';}});}catch(e){window.__qkSignRes='EXP';}return 1;})()", qkJsQuote(text), qkJsQuote(salt)];
-        [best evaluateJavaScript:js completionHandler:nil];
-        __block int tries = 0;
-        __block dispatch_source_t tt = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-        dispatch_source_set_timer(tt, dispatch_time(DISPATCH_TIME_NOW, 60ull * NSEC_PER_MSEC), 60ull * NSEC_PER_MSEC, 20ull * NSEC_PER_MSEC);
-        dispatch_source_set_event_handler(tt, ^{
-            tries++;
-            [best evaluateJavaScript:@"(window.__qkSignRes||'')" completionHandler:^(id r, NSError *e) {
-                NSString *sv = [r isKindOfClass:[NSString class]] ? r : @"";
-                if (sv.length || tries > 100) { dispatch_source_cancel(tt); jsres = sv; dispatch_semaphore_signal(sem); }
+        NSMutableArray *order = [NSMutableArray array];
+        for (WKWebView *wv in [qkWebViews allObjects]) { if (wv.window && !wv.hidden) [order addObject:wv]; }
+        for (WKWebView *wv in [qkWebViews allObjects]) { if (![order containsObject:wv]) [order addObject:wv]; }
+        dbg = [NSString stringWithFormat:@"wvs=%lu", (unsigned long)order.count];
+        if (!order.count) { dispatch_semaphore_signal(sem); return; }
+        __block NSUInteger idx = 0;
+        __block void (^tryNext)(void);
+        tryNext = ^{
+            if (idx >= order.count) { dispatch_semaphore_signal(sem); return; }
+            WKWebView *wv = order[idx];
+            NSString *tag = [NSString stringWithFormat:@"__qkSignRes%lu", (unsigned long)idx];
+            idx++;
+            NSString *jsProbe = [NSString stringWithFormat:@"(function(){try{window.%@='';return (window.ucapi&&window.ucapi.invoke)?'1':'0';}catch(e){return '0';}})()", tag];
+            NSString *js = [NSString stringWithFormat:@"(function(){try{window.%@='';}catch(e){}try{window.ucapi.invoke('spam.sign',{text:%@,salt:%@,success:function(r){try{window.%@=(typeof r==='string')?r:JSON.stringify(r);}catch(e){window.%@='';}},fail:function(e){window.%@='FAIL';}});}catch(e){window.%@='EXP';}return 1;})()", tag, qkJsQuote(text), qkJsQuote(salt), tag, tag, tag, tag];
+            [wv evaluateJavaScript:jsProbe completionHandler:^(id r, NSError *e) {
+                if (![r isKindOfClass:[NSString class]] || ![r isEqualToString:@"1"]) { tryNext(); return; }
+                [wv evaluateJavaScript:js completionHandler:nil];
+                __block int tries = 0;
+                __block dispatch_source_t tt = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+                dispatch_source_set_timer(tt, dispatch_time(DISPATCH_TIME_NOW, 60ull * NSEC_PER_MSEC), 60ull * NSEC_PER_MSEC, 20ull * NSEC_PER_MSEC);
+                dispatch_source_set_event_handler(tt, ^{
+                    tries++;
+                    [wv evaluateJavaScript:[NSString stringWithFormat:@"(window.%@||'')", tag] completionHandler:^(id rr, NSError *ee) {
+                        NSString *sv = [rr isKindOfClass:[NSString class]] ? rr : @"";
+                        if (sv.length || tries > 50) {
+                            dispatch_source_cancel(tt);
+                            if (sv.length && ![sv isEqualToString:@"FAIL"] && ![sv isEqualToString:@"EXP"]) { out = sv; dbg = [dbg stringByAppendingString:@" ok"]; dispatch_semaphore_signal(sem); }
+                            else { tryNext(); }
+                        }
+                    }];
+                });
+                dispatch_resume(tt);
             }];
-        });
-        dispatch_resume(tt);
+        };
+        tryNext();
     });
-    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 8ull * NSEC_PER_SEC));
-    if (!jsres.length || [jsres isEqualToString:@"FAIL"] || [jsres isEqualToString:@"EXP"]) return @"";
-    if ([jsres hasPrefix:@"\""]) return jsres; // 已是字符串
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 9ull * NSEC_PER_SEC));
+    qkSignDbg = dbg ? dbg : @"";
+    if (!out.length || [out isEqualToString:@"FAIL"] || [out isEqualToString:@"EXP"]) return @"";
+    NSString *jsres = out;
+    if ([jsres hasPrefix:@"\""]) return jsres;
     NSData *jd = [jsres dataUsingEncoding:NSUTF8StringEncoding];
     id j = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil] : nil;
     if ([j isKindOfClass:[NSDictionary class]]) { id ot = [(NSDictionary *)j objectForKey:@"output_text"]; if ([ot isKindOfClass:[NSString class]]) return ot; }
@@ -244,7 +266,7 @@ static void qkSignServe(int c) {
     send(c, hdr, (size_t)hl, 0);
     send(c, rd.bytes, rd.length, 0);
     close(c);
-    QKLog([NSString stringWithFormat:@"SIGNBRIDGE sign len=%lu ok=%d", (unsigned long)sign.length, sign.length ? 1 : 0]);
+    QKLog([NSString stringWithFormat:@"SIGNBRIDGE sign len=%lu ok=%d dbg=%@", (unsigned long)sign.length, sign.length ? 1 : 0, qkSignDbg]);
 }
 
 static void qkSignStart(void) {
@@ -526,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.68';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.69';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -935,7 +957,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"try{window.__qkafFarm=(lsGet('ucaf_off_farm','0')==='1')?0:1;window.__qkafCoin=(lsGet('ucaf_off_coin','0')==='1')?0:1;window.__qkafEnabled=(window.__qkafFarm||window.__qkafCoin)?1:0;}catch(e){}try{if(/vctranscode|qhtmlext|domparser|about:blank/i.test(String(location.href||''))){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;}}catch(e){}try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}P('UCAutoFarm v3.68 JS installed');\n"
+    @"try{window.__qkafFarm=(lsGet('ucaf_off_farm','0')==='1')?0:1;window.__qkafCoin=(lsGet('ucaf_off_coin','0')==='1')?0:1;window.__qkafEnabled=(window.__qkafFarm||window.__qkafCoin)?1:0;}catch(e){}try{if(/vctranscode|qhtmlext|domparser|about:blank/i.test(String(location.href||''))){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;}}catch(e){}try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}P('UCAutoFarm v3.69 JS installed');\n"
     @"})();\n"
         ];
     });
@@ -1142,7 +1164,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.68 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.69 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
