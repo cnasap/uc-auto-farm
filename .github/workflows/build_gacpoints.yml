@@ -1,0 +1,60 @@
+name: Build GACPoints (iOS 14.4 arm64 dylib)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'gacpoints/**'
+      - '.github/workflows/build_gacpoints.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Static checks
+        run: |
+          cd gacpoints && python3 pack_js.py && node --check gac_points_engine.js && python3 check_src.py && cd ..
+
+      - name: Compile GACPoints.dylib for iOS 14.4 arm64
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK=$SDK"
+          COMMON="-target arm64-apple-ios14.4 -isysroot $SDK -fobjc-arc -fobjc-runtime=ios-12.0 -fno-objc-msgsend-selector-stubs -framework Foundation -framework UIKit -framework WebKit -framework CoreGraphics"
+          cd gacpoints
+          if ! clang -dynamiclib $COMMON -o GACPoints.dylib GACPoints.m 2> /tmp/gac.err; then
+            echo "::error::$(head -c 2500 /tmp/gac.err | tr '\n' ' ')"; cat /tmp/gac.err; exit 1
+          fi
+          file GACPoints.dylib
+          lipo -info GACPoints.dylib
+          cd ..
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GACPoints-iOS14.4
+          path: gacpoints/GACPoints.dylib
+          retention-days: 90
+
+      - name: Publish dylib to gac-build branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          cp gacpoints/GACPoints.dylib /tmp/GACPoints.dylib
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git checkout --orphan gac-build
+          git rm -rf . >/dev/null 2>&1 || true
+          mkdir -p dist
+          cp /tmp/GACPoints.dylib dist/GACPoints.dylib
+          git add -f dist/GACPoints.dylib
+          git commit -m "ci: GACPoints iOS14.4 $(date -u +%Y%m%d-%H%M%S)"
+          git push --force origin HEAD:gac-build

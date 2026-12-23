@@ -1,0 +1,29 @@
+{
+  "name": "GACPoints",
+  "target": "广汽传祺 GACClient (next.gacmotor.com)",
+  "version": "1.0",
+  "minos": "14.4.0",
+  "principle": "保号优先 / 真机WebView内执行 / 不模拟埋点 / 不绕滑块 / 不抽奖发帖",
+  "default": {
+    "enabled": false,
+    "sign": true,
+    "points": true,
+    "blind": false,
+    "interval": 8,
+    "dailyCap": 20
+  },
+  "apis": [
+    "GET /app-api/sign/signStatus",
+    "GET /app-api/common/hcRiskControl/getRiskLevelCommon?eventId=signIn",
+    "POST /app-api/sign/submitHc",
+    "POST /app-api/userGrade/getMemberTaskList",
+    "GET /activity/api/blindSignActivity/getActivity",
+    "GET /app-api/user/getUserGdou"
+  ],
+  "forbidden": [
+    "circle-api/activity/pointReport (伪造浏览/点击埋点触发异常G豆回收)",
+    "community-api/community/api/gdou/rewardHc (发帖/评论扣豆风险)",
+    "G豆大转盘自动抽奖 (每次2G豆)",
+    "滑块验证码自动绕过"
+  ]
+}
