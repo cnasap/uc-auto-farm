@@ -1,6 +1,6 @@
 {
   "name": "TBWoolTasks 保号策略（纯任务，无福气）",
-  "version": "1.5",
+  "version": "1.6",
   "principle": "保号优先：宁可少领/不领，绝不对抗风控；命中即停，不重试不补刷",
   "layers": {
     "L1_shadow_throttle": {
@@ -115,5 +115,11 @@
     "browse 只点页内纯动作(去浏览/逛一逛/去逛逛/浏览一下/去看看)，BULK_PROGRESS_DENY 增拦「浏览N秒」「得+数字」，排除「浏览15秒得+700」等跳转型任务引导按钮",
     "新增 APP_JUMP_DENY + APP_SCHEME 硬排除：凡文案含打开/前往/跳转/拉起其它APP，或元素 href 为 tbopen/tmall/alipays 等外部 scheme 的任务一律不点，跨APP跳转任务无法静默完成故关闭",
     "跨 WebView 状态持久化：__tbwtDrain 增 seen/lastAct/booted/lastSkip/lastScan，原生 TBWGStore saveState/loadState 落 NSUserDefaults；新 WebView 注入 JS 后 TBWGRestoreState 调 __tbwtRestoreState 写回，跳转重建后 attempt/seenToday/lastAct/冷却不归零；STATE_RESTORED 防 CFG 下发覆盖 lastAct"
+  ],
+  "scope_1224_v16": [
+    "打开 TB 自动导航任务页：设置页独立开关 autoOpen（默认开），每天最多 2 次（签到页 vip/hbqd5/qd -> 农场页 tmfarm），间隔 40s，命中熔断/冷却/L3/每日上限即停；仅改当前 WKWebView location.href，不跳外部 APP、不构造接口请求",
+    "限制重试：单个按钮只点一次不重试；连续 3 次 ACT no confirmed resp 触发 AUTO_STOP_TODAY=1 + 30min 冷却，原生停止自动导航（清除风控冷却可手动恢复）",
+    "日志降噪：原生 watchdog 诊断日志改 10 分钟最多 1 条（修复多 WebView 交替 0/1 导致的 2s 刷屏）；JS 增 60s 低频 IDLE 心跳（URL/DOM候选数/待完成数/冷却）",
+    "自动熔断状态 autoStop 跨 WebView 持久化并只置位不复位，防旧 WebView 回调覆盖"
   ]
 }

@@ -15,7 +15,7 @@
 #import "TBWoolTasks_JS.h"
 
 #define TBWT_PRE @"tbwt_"
-#define TBWG_VER @"TBWoolTasks v1.5 (iOS14.4) [页内browse+禁跳他APP+跨WebView持久化]"
+#define TBWG_VER @"TBWoolTasks v1.6 (iOS14.4) [开TB自动静默+风控熔断+日志降噪]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
@@ -39,7 +39,7 @@ static void TBWGRegisterWeb(WKWebView *w);
 + (NSString *)statusText;
 @end
 
-static BOOL tbwgWdLogged = NO;   /* watchdog 日志只在 0->1 跳变写一次，防止 2s 轮询刷屏 */
+static NSTimeInterval tbwgWdLastLog = 0; /* watchdog 日志 10 分钟最多 1 条，防多 WebView 交替 0/1 刷屏 */
 
 @implementation TBWGStore
 
@@ -114,7 +114,8 @@ static BOOL tbwgWdLogged = NO;   /* watchdog 日志只在 0->1 跳变写一次�
     @"reward":  @([self flag:@"reward" def:NO]),
     @"interval":@([self num:@"interval" def:35]),
     @"dailyCap":@([self num:@"dailyCap" def:30]),
-    @"typeCap": @([self num:@"typeCap" def:8])
+    @"typeCap": @([self num:@"typeCap" def:8]),
+    @"autoOpen":@([self flag:@"autoOpen" def:YES])
   };
 }
 + (void)applyDrain:(NSDictionary *)d {
@@ -150,13 +151,16 @@ static BOOL tbwgWdLogged = NO;   /* watchdog 日志只在 0->1 跳变写一次�
   NSNumber *sq = d[@"serverQuota"];
   if ([sq isKindOfClass:[NSNumber class]]) [self setNum:@"serverQuota" val:[sq integerValue]];
   NSNumber *wd = d[@"watchdog"];
-  if ([wd isKindOfClass:[NSNumber class]]) {
-    BOOL on = [wd boolValue];
-    if (on && !tbwgWdLogged) {
+  if ([wd isKindOfClass:[NSNumber class]] && [wd boolValue]) {
+    NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
+    if (t - tbwgWdLastLog >= 600) {
+      tbwgWdLastLog = t;
       [self log:@"WATCHDOG idle: no observed net resp (diagnostic only, tick keeps running)"];
     }
-    tbwgWdLogged = on;
   }
+  /* 熔断只置位不复位，防旧 WebView 的 autoStop=0 回调覆盖新状态；复位走手动清冷却/跨日 */
+  NSNumber *as = d[@"autoStop"];
+  if ([as isKindOfClass:[NSNumber class]] && [as boolValue]) [self setFlag:@"autoStop" val:YES];
   /* 实时任务状态供悬浮窗显示：正在完成 / 最近完成 / 待完成数量 / 跳过数量 */
   NSString *cur = d[@"current"];
   if ([cur isKindOfClass:[NSString class]]) {
@@ -433,7 +437,8 @@ static void TBWGRefreshConfig(void);
     @{@"key": @"sign",   @"label": @"签到 / 打卡",      @"desc": @"每日签到与打卡（低风险）"},
     @{@"key": @"feed",   @"label": @"收饲料 / 领饲料",  @"desc": @"农场饲料收取（L1 降权即停）"},
     @{@"key": @"browse", @"label": @"浏览 / 逛逛",      @"desc": @"浏览类任务（默认关）"},
-    @{@"key": @"reward", @"label": @"普通可领奖励",     @"desc": @"普通领奖，不含福气/抢兑"}
+    @{@"key": @"reward", @"label": @"普通可领奖励",     @"desc": @"普通领奖，不含福气/抢兑"},
+    @{@"key": @"autoOpen", @"label": @"打开TB自动进任务页", @"desc": @"每天最多2次，熔断即停"}
   ];
   for (NSDictionary *it in items) {
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 18)];
@@ -447,7 +452,8 @@ static void TBWGRefreshConfig(void);
     d.font = [UIFont systemFontOfSize:10];
     [self.settingsPanel addSubview:d];
     UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, y + 5, 51, 31)];
-    sw.on = [TBWGStore flag:it[@"key"] def:[it[@"key"] isEqualToString:@"sign"] || [it[@"key"] isEqualToString:@"feed"]];
+    BOOL defOn = [it[@"key"] isEqualToString:@"sign"] || [it[@"key"] isEqualToString:@"feed"] || [it[@"key"] isEqualToString:@"autoOpen"];
+    sw.on = [TBWGStore flag:it[@"key"] def:defOn];
     objc_setAssociatedObject(sw, "tbwg_key", it[@"key"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [sw addTarget:self action:@selector(onSwitch:) forControlEvents:UIControlEventValueChanged];
     [self.settingsPanel addSubview:sw];
@@ -621,8 +627,9 @@ static void TBWGRefreshConfig(void);
     [d removeObjectForKey:[NSString stringWithFormat:@"%@coolReason", TBWT_PRE]];
     [d removeObjectForKey:[NSString stringWithFormat:@"%@sceneBan", TBWT_PRE]];
     [d removeObjectForKey:[NSString stringWithFormat:@"%@riskLevel", TBWT_PRE]];
+    [d removeObjectForKey:[NSString stringWithFormat:@"%@autoStop", TBWT_PRE]];
     [d synchronize];
-    [TBWGStore log:@"COOLDOWN / L3 LOCK cleared by user (confirm 24-72h rest first)"];
+    [TBWGStore log:@"COOLDOWN / L3 LOCK / AUTO_STOP cleared by user (confirm 24-72h rest first)"];
     TBWGAdminJS(@"window.__tbwtClearCooldown&&window.__tbwtClearCooldown()");
     [self refresh];
   } else if (b.tag == 702) {
@@ -789,10 +796,68 @@ static void TBWGDrain(void) {
   }
 }
 
+/* v1.6：打开 TB 自动进入白名单任务页，JS 静默完成页内安全任务，无需手动进页面。
+   严格限流：每天最多 2 次导航（签到页 -> 农场页），间隔 40s；
+   命中自动熔断/冷却/L3/每日上限即停，不重试、不跳外部 APP、不构造接口请求。 */
+static NSTimeInterval tbwgAutoFirstAt = 0;
+static NSTimeInterval tbwgAutoNextAt = 0;
+static void TBWGAutoOpen(void) {
+  if (![TBWGStore flag:@"enabled" def:NO]) return;
+  if (![TBWGStore flag:@"autoOpen" def:YES]) return;
+  if ([TBWGStore flag:@"autoStop" def:NO]) return;
+  if ([TBWGStore flag:@"punishLock" def:NO]) return;
+  NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
+  if ([TBWGStore num:@"coolUntil" def:0] > (NSInteger)t) return;
+  NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+  NSDateFormatter *f = [[NSDateFormatter alloc] init];
+  f.dateFormat = @"yyyy-MM-dd";
+  NSString *day = [f stringFromDate:[NSDate date]];
+  NSString *dayKey = [NSString stringWithFormat:@"%@autoDay", TBWT_PRE];
+  NSString *stageKey = [NSString stringWithFormat:@"%@autoStage", TBWT_PRE];
+  if (![[ud stringForKey:dayKey] isEqualToString:day]) {
+    [ud setObject:day forKey:dayKey];
+    [ud setInteger:0 forKey:stageKey];
+    [ud synchronize];
+    tbwgAutoFirstAt = t + 6.0;
+    tbwgAutoNextAt = 0;
+    [TBWGStore log:@"AUTO armed (daily reset, max 2 opens)"];
+  }
+  int stage = (int)[ud integerForKey:stageKey];
+  if (stage >= 2) return;
+  if (t < tbwgAutoFirstAt || t < tbwgAutoNextAt) return;
+  NSDictionary *stats = [ud objectForKey:[NSString stringWithFormat:@"%@stats", TBWT_PRE]];
+  NSInteger attempt = [stats[@"attempt"] integerValue];
+  if (attempt >= [TBWGStore num:@"dailyCap" def:30]) {
+    [TBWGStore log:@"AUTO skip: daily cap reached"];
+    return;
+  }
+  NSArray *arr;
+  @synchronized (tbwgWebs) { arr = [tbwgWebs allObjects]; }
+  if (!arr.count) return;
+  NSString *url = stage == 0
+    ? @"https://pages-fast.m.taobao.com/wow/z/vip/hbqd5/qd"
+    : @"https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm";
+  WKWebView *w = nil;
+  for (WKWebView *cand in arr) {
+    NSString *cur = cand.URL.absoluteString ?: @"";
+    if ([cur rangeOfString:@"main.m.taobao.com"].location != NSNotFound ||
+        [cur rangeOfString:@"precreate"].location != NSNotFound) { w = cand; break; }
+  }
+  if (!w) w = arr.firstObject;
+  NSString *js = [NSString stringWithFormat:
+    @"(function(){var u='%@';if(location.href.indexOf(u.split('?')[0])<0){location.href=u;return 1;}return 0;})()", url];
+  @try { [w evaluateJavaScript:js completionHandler:nil]; } @catch (NSException *e) { return; }
+  [ud setInteger:stage + 1 forKey:stageKey];
+  [ud synchronize];
+  tbwgAutoNextAt = t + 40.0;
+  [TBWGStore log:[NSString stringWithFormat:@"AUTO open %d/2 %@", stage + 1, url]];
+}
+
 static void TBWGPumpOnce(BOOL manual) {
   if (!tbwgWebs) return;
   TBWGScanWebs();
   TBWGRefreshConfig();
+  if (!manual) TBWGAutoOpen();
   NSArray *arr;
   @synchronized (tbwgWebs) { arr = [tbwgWebs allObjects]; }
   if (!manual) TBWGDiag([NSString stringWithFormat:@"PUMP webs=%ld", (long)arr.count]);

@@ -55,6 +55,9 @@
   var lastScanSig = '';
   var lastScanAt = 0;
   var STATE_RESTORED = 0; /* v1.5：原生已写回跨 WebView 状态，CFG 下发不再强行拉近 lastAct */
+  var NO_RESP_STREAK = 0; /* v1.6：连续点击无确认响应计数，达 3 次当日停，防无效重试 */
+  var AUTO_STOP_TODAY = 0;/* v1.6：当日自动任务熔断（连续无响应 / 风控），原生据此停止自动导航 */
+  var lastIdleAt = Date.now(); /* v1.6：低频心跳，便于定位「停在哪个页面、为何不动」 */
   var LOG = [];
   var lastAct = 0;
   var lastActText = '';
@@ -88,6 +91,7 @@
       STATS.feedToday = 0; STATS.byType = {};
       STATS.zeroGain = 0; STATS.l2Explicit = 0;
       SERVER_QUOTA = -1; WATCHDOG_STOP = 0;
+      NO_RESP_STREAK = 0; AUTO_STOP_TODAY = 0;
       seenToday = {};
       /* L3 处罚锁与场景黑名单跨日保留，不因换日自动解锁 */
       if (COOL_UNTIL < now() && !PUNISH_LOCK) { COOL_REASON = ''; COOL_LEVEL = 0; }
@@ -200,6 +204,7 @@
     var hadClick = !!pendingClick;
     if (hadClick) {
       STATS.success++;
+      NO_RESP_STREAK = 0;
       pendingClick = null;
       log('RESP OK ' + String(url || '').slice(0, 80) + ' feed+=' + gained);
     }
@@ -344,7 +349,7 @@
   }
   function runOne() {
     ensureDay();
-    if (!CFG.enabled || PUNISH_LOCK) return;
+    if (!CFG.enabled || PUNISH_LOCK || AUTO_STOP_TODAY) return;
     checkWatchdog();
     if (COOL_UNTIL > now()) return;
     if (checkDomRisk()) return;
@@ -400,12 +405,20 @@
       pendingClick = null;
       log('ACT err ' + String(e));
     }
-    /* 点击后仅等待响应，不重试、不连点 */
+    /* 点击后仅等待响应，不重试、不连点；连续 3 次无确认响应 = 当日熔断，防无效试探 */
     setTimeout(function () {
       if (pendingClick === picked) {
         pendingClick = null;
         STATS.fail++;
-        log('ACT no confirmed resp');
+        NO_RESP_STREAK++;
+        log('ACT no confirmed resp streak=' + NO_RESP_STREAK);
+        if (NO_RESP_STREAK >= 3) {
+          AUTO_STOP_TODAY = 1;
+          COOL_UNTIL = now() + 30 * 60 * 1000;
+          COOL_REASON = 'NO_RESP_STREAK';
+          COOL_LEVEL = 2;
+          log('AUTO STOP no-resp streak=3 cooldown=30m (no retry)');
+        }
       }
     }, 4500);
   }
@@ -413,8 +426,19 @@
   function tick() {
     ensureDay();
     if (CFG.enabled && checkDomRisk()) return;
-    if (COOL_UNTIL > now() || PUNISH_LOCK) return;
     if (now() - booted < 8000) return;
+    /* v1.6 低频心跳（60s）：明确写出当前页面、DOM候选数、待完成数与冷却，避免「0日志无法定位」 */
+    if (now() - lastIdleAt >= 60000) {
+      lastIdleAt = now();
+      try {
+        var nAll = document.querySelectorAll('a,button,span,div[role="button"],[class*="btn"],[class*="task"]').length;
+        log('IDLE ' + String(location.href || '').split('?')[0].slice(0, 90) +
+            ' nodes=' + nAll + ' pending=' + pendingCount() + ' attempt=' + STATS.attempt +
+            ' cool=' + (COOL_UNTIL > now() ? Math.ceil((COOL_UNTIL - now()) / 60000) + 'm' : '0m') +
+            (AUTO_STOP_TODAY ? ' AUTO_STOP' : ''));
+      } catch (e) {}
+    }
+    if (COOL_UNTIL > now() || PUNISH_LOCK) return;
     var jitter = rand(0, 12);
     if (now() - lastAct < (CFG.interval + jitter) * 1000) return;
     runOne();
@@ -473,6 +497,8 @@
       COOL_REASON = String(s.coolReason || '');
       COOL_LEVEL = Number(s.level) || 0;
       PUNISH_LOCK = !!s.punishLock;
+      AUTO_STOP_TODAY = !!s.autoStop;
+      NO_RESP_STREAK = Number(s.noResp) || 0;
       SERVER_QUOTA = (s.serverQuota === undefined || s.serverQuota === null) ? -1 : Number(s.serverQuota);
       WATCHDOG_STOP = Number(s.watchdog) || 0;
       lastActText = String(s.last || '');
@@ -492,12 +518,13 @@
     WATCHDOG_STOP = 0;
     if (PUNISH_LOCK) { log('MANUAL blocked by L3 punish lock'); return; }
     if (COOL_UNTIL > now()) { log('MANUAL blocked by cooldown'); return; }
-    lastAct = 0;
+    AUTO_STOP_TODAY = 0; NO_RESP_STREAK = 0; lastAct = 0;
     runOne();
   };
   window.__tbwtClearCooldown = function () {
     COOL_UNTIL = 0; COOL_REASON = ''; COOL_LEVEL = 0; PUNISH_LOCK = 0; SCENE_BAN = {};
     SERVER_QUOTA = -1; WATCHDOG_STOP = 0; STATS.zeroGain = 0; STATS.l2Explicit = 0;
+    AUTO_STOP_TODAY = 0; NO_RESP_STREAK = 0;
     log('COOLDOWN cleared manually (user confirmed)');
   };
   /* 当前页面可见、未点过且未超单类上限的待完成任务数（供悬浮窗实时显示） */
@@ -541,6 +568,8 @@
       coolReason: COOL_REASON,
       level: COOL_LEVEL,
       punishLock: PUNISH_LOCK,
+      autoStop: AUTO_STOP_TODAY,
+      noResp: NO_RESP_STREAK,
       serverQuota: SERVER_QUOTA,
       watchdog: WATCHDOG_STOP,
       sceneBan: Object.assign({}, SCENE_BAN),
