@@ -166,13 +166,14 @@
       return;
     }
 
-    /* 空任务列表 = 场景级黑（L2），不做空轮询探测 */
+    /* 空任务列表 = 场景级黑（L2），不做空轮询探测。
+       仅对原有任务型白名单生效；vip 签到页走权益/签到接口，空列表不等于场景黑，避免误封 7 天。 */
     if (obj && typeof obj === 'object') {
       var data = obj.data && typeof obj.data === 'object' ? obj.data : obj;
       var lists = ['taskList', 'taskInfoList', 'forestTasksNew', 'farmTaskList', 'antOceanTaskVOList'];
       for (var i = 0; i < lists.length; i++) {
         var arr = data[lists[i]];
-        if (Array.isArray(arr) && arr.length === 0 && PAGE_ALLOW.test(String(url || location.href))) {
+        if (Array.isArray(arr) && arr.length === 0 && PAGE_ALLOW_CORE.test(String(url || location.href))) {
           onRisk(2, 'EMPTY_TASK_LIST');
           return;
         }
@@ -254,9 +255,16 @@
     };
   }
 
-  var PAGE_ALLOW = /(farm|orchard|baba|task|sign|welfare|benefit|award|energy|manor)/i;
-  var PAGE_DENY = /(login|pay|order|trade|captcha|verify|auth|bind|credit|loan|fuqi|flash|redeem|draw|lottery|alipay)/i;
+  /* 原任务型白名单：仅这些页面的空任务列表才按 L2 场景黑处理 */
+  var PAGE_ALLOW_CORE = /(farm|orchard|baba|task|sign|welfare|benefit|award|energy|manor)/i;
+  /* v1.4：vip 签到页加入白名单（pages-fast.m.taobao.com/wow/z/vip/hbqd5/qd）；
+     precreate 预创建页加入黑名单降噪，不再刷 SKIP page(not-allow) */
+  var PAGE_ALLOW = /(farm|orchard|baba|task|sign|welfare|benefit|award|energy|manor|vip\/hbqd5\/qd)/i;
+  var PAGE_DENY = /(login|pay|order|trade|captcha|verify|auth|bind|credit|loan|fuqi|flash|redeem|draw|lottery|alipay|precreate)/i;
   var TASK_DENY = /(福气|抢兑|红包雨|充值金|话费券|抽奖|支付|下单|购买|借钱|贷款|信用卡|实名|授权|绑定|邀请|分享|拉人|助力|好友|现金|提现|充值|开通|订阅|自动续费)/;
+  /* v1.4 保号收窄：进度文案、百分比、批量/多次按钮一律不点，
+     实测误点「再施肥44.82%就可包邮到家啦」「一键施肥5次」即属此类 */
+  var BULK_PROGRESS_DENY = /(?:一键|连续|批量|全部|十连|多连)\s*(?:施肥|收|领|领取|做|加)|(?:施肥|浇|喂|收|领)\s*\d+\s*次|\d+(?:\.\d+)?\s*%|包邮到家|还差|还需|再施肥|进度/;
 
   function goodPage() {
     var href = String(location.href || '');
@@ -274,9 +282,10 @@
     return r.width > 12 && r.height > 12 && r.top < window.innerHeight && r.bottom > 0;
   }
   function classify(txt) {
-    if (TASK_DENY.test(txt)) return '';
+    if (TASK_DENY.test(txt) || BULK_PROGRESS_DENY.test(txt)) return '';
     if (/签到|打卡/.test(txt)) return 'sign';
-    if (/收饲料|领饲料|领取饲料|收肥料|领肥料|施肥|喂饲料|喂食|收集饲料/.test(txt)) return 'feed';
+    /* v1.4：去掉裸「施肥」匹配，仅明确单次/收集动作；批量与进度文案已由 BULK_PROGRESS_DENY 统一拦截 */
+    if (/收饲料|领饲料|领取饲料|收肥料|领肥料|喂饲料|喂食|收集饲料|去施肥|单次施肥/.test(txt)) return 'feed';
     if (/去浏览|逛一逛|去逛逛|浏览[\d一二三四五六七八九十]*秒/.test(txt)) return 'browse';
     if (/^领取$|^领奖$|领取奖励|接收奖励/.test(txt)) return 'reward';
     return '';
@@ -340,7 +349,8 @@
               : PAGE_DENY.test(href0) ? 'deny'
               : (SCENE_BAN[sceneKey()] || 0) > sec() ? 'scene-ban' : 'not-allow';
       var sig0 = why + '|' + href0.split('?')[0];
-      if (sig0 !== lastSkipSig && now() - lastSkipAt > 15000) {
+      /* precreate 预创建页属浏览器预热噪声，只累计 skip 不写日志 */
+      if (sig0 !== lastSkipSig && now() - lastSkipAt > 15000 && href0.indexOf('precreate') < 0) {
         lastSkipAt = now(); lastSkipSig = sig0;
         log('SKIP page(' + why + ') ' + href0.slice(0, 140));
       }

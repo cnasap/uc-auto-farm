@@ -15,7 +15,7 @@
 #import "TBWoolTasks_JS.h"
 
 #define TBWT_PRE @"tbwt_"
-#define TBWG_VER @"TBWoolTasks v1.3 (iOS14.4) [两级设置+实时任务状态]"
+#define TBWG_VER @"TBWoolTasks v1.4 (iOS14.4) [收窄feed+vip签到白名单]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
