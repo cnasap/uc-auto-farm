@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.85';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.86';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1266,8 +1266,27 @@ static void QKAdHardClose(void) {
         QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose hide win %@ %.0fx%.0f", cn, w.bounds.size.width, w.bounds.size.height]);
         return;
     }
-    /* 3) dismiss / pop 最上层 VC */
-    UIViewController *tv = QKTopVCAnyWindow(nil);
+    /* 3a) UC 单页容器（WCPSinglePage 等）：直接调它的关闭方法 */
+    UIViewController *tv0 = QKTopVCAnyWindow(nil);
+    if (tv0) {
+        NSString *c0 = NSStringFromClass([tv0 class]);
+        if ([c0 containsString:@"WCP"] || [c0 containsString:@"SinglePage"] || [c0 containsString:@"Reader"] || [c0 containsString:@"Article"]) {
+            NSArray *sels = @[@"close", @"closePage", @"closeAction:", @"closeAction", @"backAction:", @"onClose", @"closeSelf", @"dismissPage", @"popPage"];
+            for (NSString *sn in sels) {
+                SEL sl = NSSelectorFromString(sn);
+                if (![tv0 respondsToSelector:sl]) continue;
+                @try {
+                    if ([sn hasSuffix:@":"]) { ((void (*)(id, SEL, id))objc_msgSend)(tv0, sl, nil); }
+                    else { ((void (*)(id, SEL))objc_msgSend)(tv0, sl); }
+                    QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose call %@ on %@", sn, c0]);
+                    return;
+                } @catch (NSException *ex) { QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose %@ threw %@", sn, ex.name]); }
+            }
+            QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose no-close-sel %@", c0]);
+        }
+    }
+    /* 3b) dismiss / pop 最上层 VC */
+    UIViewController *tv = tv0;
     if (tv) {
         if (tv.presentingViewController && !tv.isBeingDismissed) {
             QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose dismiss %@", NSStringFromClass([tv class])]);
@@ -1510,7 +1529,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.85 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.86 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
