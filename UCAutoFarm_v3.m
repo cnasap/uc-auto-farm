@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.97';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.98';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1090,15 +1090,26 @@ static NSString *QKInjectJS(void) {
     @"  var pdesc='null';\n"
     @"  if(pe){pdesc=pe.tagName+'.'+String(pe.className||'').slice(0,24)+'\"'+String(pe.innerText||'').replace(/\\s+/g,'').slice(0,10)+'\"'+(String(pe.tagName).toUpperCase()==='IFRAME'?' IFRAME':'')+(String(pe.tagName).toUpperCase()==='CANVAS'?' CANVAS':'');}\n"
     @"  P('FARMAD probe '+pcx+','+pcy+' -> '+pdesc+' | src='+picked[1].tagName+'.'+String(picked[1].className||'').slice(0,24)+' touchCtor='+(typeof Touch));\n"
+    @"  A.fadLast={x:pcx,y:pcy,t:Date.now(),n:0};\n"
     @"}catch(e){}\n"
     @"setTimeout(function(){try{\n"
     @" if(window.__qkafEnabled===0){return;}\n"
     @" var tx4=String(document.body.innerText||'').replace(/\\s+/g,' ');\n"
     @" var adOn=/(^|[^a-z])广告[^a-z]|跳过|残忍离开|观看视频/.test(tx4)&&tx4.length<800;\n"
-    @" if(!adOn){A.fadNoAd=(A.fadNoAd||0)+1;if(!A.fadNoAdLog||Date.now()-A.fadNoAdLog>20000){A.fadNoAdLog=Date.now();P('FARMAD noad x'+A.fadNoAd+' (点击未打开广告) body='+tx4.slice(0,50));}}else{A.fadNoAd=0;}\n"
+    @" if(!adOn){A.fadNoAd=(A.fadNoAd||0)+1;\n"
+    @"  try{var L=A.fadLast;if(L&&L.n<2&&Date.now()-L.t>3000){L.n=(L.n||0)+1;L.t=Date.now();if(ucNativeTap(L.x,L.y)){P('FARMAD native tap '+L.x+','+L.y+' #'+L.n);}}}catch(e){}if(!A.fadNoAdLog||Date.now()-A.fadNoAdLog>20000){A.fadNoAdLog=Date.now();P('FARMAD noad x'+A.fadNoAd+' (点击未打开广告) body='+tx4.slice(0,50));}}else{A.fadNoAd=0;}\n"
     @" if(!isFarm()){var fu=lsGet('ucaf_farmurl','')||FARM_URL;P('FARMAD return to farm');location.href=fu;}\n"
     @"}catch(e){}},4000);\n"
     @"}catch(e){P('FARMAD err '+String(e).slice(0,80));}}\n"
+    @"function ucNativeTap(x,y){\n"
+    @"  /* v3.98: 走原生 IOHIDEvent 点击（JS 合成事件 isTrusted=false，rax 气泡不认） */\n"
+    @"  try{\n"
+    @"    var mh=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.ucaftap;\n"
+    @"    if(!mh){return false;}\n"
+    @"    mh.postMessage({x:Math.round(x),y:Math.round(y)});\n"
+    @"    return true;\n"
+    @"  }catch(e){return false;}\n"
+    @"}\n"
     @"function ucMkTouch(tg,x,y){\n"
     @"  try{\n"
     @"    if(typeof Touch==='function'){\n"
@@ -1312,6 +1323,69 @@ static NSString *QKInjectJS(void) {
     return js;
 }
 
+#pragma mark - v3.98 原生触摸注入（合成 JS 事件 isTrusted=false，农场气泡不认）
+
+#include <dlfcn.h>
+#include <mach/mach_time.h>
+
+typedef void *QKHidEv;
+static QKHidEv (*qkHidHand)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, double, double, double, double, double, Boolean, Boolean, uint32_t);
+static QKHidEv (*qkHidFinger)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, double, double, Boolean, Boolean, uint32_t);
+static void (*qkHidAppend)(QKHidEv, QKHidEv);
+static int qkHidLoaded = -1;
+static void QKHidInit(void) {
+    if (qkHidLoaded >= 0) return;
+    qkHidLoaded = 0;
+    void *h = NULL;
+    @try { h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY); } @catch (NSException *e) {}
+    if (!h) { QKLog(@"[TAP] IOKit dlopen failed"); return; }
+    qkHidHand = (QKHidEv (*)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, double, double, double, double, double, Boolean, Boolean, uint32_t))dlsym(h, "IOHIDEventCreateDigitizerEvent");
+    qkHidFinger = (QKHidEv (*)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, double, double, Boolean, Boolean, uint32_t))dlsym(h, "IOHIDEventCreateDigitizerFingerEvent");
+    qkHidAppend = (void (*)(QKHidEv, QKHidEv))dlsym(h, "IOHIDEventAppendEvent");
+    if (qkHidHand && qkHidAppend) qkHidLoaded = 1;
+    QKLog([NSString stringWithFormat:@"[TAP] IOKit %@ hand=%d finger=%d", qkHidLoaded ? @"ok" : @"no", qkHidHand != NULL, qkHidFinger != NULL]);
+}
+static BOOL QKHidTap(CGFloat x, CGFloat y) {
+    QKHidInit();
+    if (!qkHidLoaded) return NO;
+    BOOL done = NO;
+    @try {
+        uint64_t ts = mach_absolute_time();
+        QKHidEv hand = qkHidHand(kCFAllocatorDefault, ts, 3, 0, 1, 3, 0, x, y, 0, 0, 0, 1, 1, 0);
+        if (hand) {
+            if (qkHidFinger) {
+                QKHidEv fing = qkHidFinger(kCFAllocatorDefault, ts, 0, 2, 3, 0, 0, 1, 1, 0);
+                if (fing) qkHidAppend(hand, fing);
+            }
+            id app = [UIApplication sharedApplication];
+            SEL s = NSSelectorFromString(@"_enqueueHIDEvent:");
+            if ([app respondsToSelector:s]) {
+                ((void (*)(id, SEL, QKHidEv))objc_msgSend)(app, s, hand);
+                done = YES;
+            }
+            CFRelease(hand);
+        }
+    } @catch (NSException *e) { QKLog([NSString stringWithFormat:@"[TAP] err %@", e.name]); }
+    if (!done) QKLog(@"[TAP] _enqueueHIDEvent unavailable");
+    QKLog([NSString stringWithFormat:@"[TAP] native tap %.0f,%.0f ok=%d", x, y, done]);
+    return done;
+}
+
+@interface QKTapBridge : NSObject <WKScriptMessageHandler> @end
+@implementation QKTapBridge
+- (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
+    @try {
+        NSDictionary *b = m.body;
+        if ([b isKindOfClass:[NSDictionary class]]) {
+            double x = [[b valueForKey:@"x"] doubleValue];
+            double y = [[b valueForKey:@"y"] doubleValue];
+            if (x > 0 || y > 0) QKHidTap((CGFloat)x, (CGFloat)y);
+        }
+    } @catch (NSException *e) {}
+}
+@end
+static QKTapBridge *qkTapBridge(void) { static QKTapBridge *b = nil; static dispatch_once_t once; dispatch_once(&once, ^{ b = [QKTapBridge new]; }); return b; }
+
 static NSString *QKInjectJS(void);
 static void QKAttach(id obj) {
     if (!obj) return;
@@ -1332,6 +1406,7 @@ static void QKAttach(id obj) {
                                                                    injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
                                                                 forMainFrameOnly:NO];
                         [ucc addUserScript:us];
+                        @try { [ucc addScriptMessageHandler:(id)qkTapBridge() name:@"ucaftap"]; } @catch (NSException *ex2) { QKLog([NSString stringWithFormat:@"attach tapbridge err %@", ex2.name]); }
                         QKLog([NSString stringWithFormat:@"attach WKWebView %p (%@) +userscript(all-frames)", obj, NSStringFromClass([obj class])]);
                     } else {
                         QKLog([NSString stringWithFormat:@"attach WKWebView %p (%@)", obj, NSStringFromClass([obj class])]);
@@ -1860,7 +1935,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.97 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.98 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
