@@ -1,6 +1,6 @@
 {
   "name": "TBWoolTasks 保号策略（纯任务，无福气）",
-  "version": "1.6",
+  "version": "1.7",
   "principle": "保号优先：宁可少领/不领，绝不对抗风控；命中即停，不重试不补刷",
   "layers": {
     "L1_shadow_throttle": {
@@ -121,5 +121,10 @@
     "限制重试：单个按钮只点一次不重试；连续 3 次 ACT no confirmed resp 触发 AUTO_STOP_TODAY=1 + 30min 冷却，原生停止自动导航（清除风控冷却可手动恢复）",
     "日志降噪：原生 watchdog 诊断日志改 10 分钟最多 1 条（修复多 WebView 交替 0/1 导致的 2s 刷屏）；JS 增 60s 低频 IDLE 心跳（URL/DOM候选数/待完成数/冷却）",
     "自动熔断状态 autoStop 跨 WebView 持久化并只置位不复位，防旧 WebView 回调覆盖"
+  ],
+  "scope_1224_v17": [
+    "自动换页由固定40s改为事件驱动：JS 连续 3 次 tick(6s) 判定当前页 pendingCount=0 且无在途点击/风控后，上报 autoPageDone + autoPageUrl；原生比对 URL 匹配当前目标页后等待 6s 结算再切下一页",
+    "任务多的页自然停留久、任务少的页完成后立即切，签到页->农场页依次完成；每天每页最多进 1 次，最后一页完成后不再换页",
+    "单页超过 10 分钟仍无完成信号则置 autoStop 停止，不强制抢切（保号优先）；每日上限/冷却/L3/熔断命中即停"
   ]
 }

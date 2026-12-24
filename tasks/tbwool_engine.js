@@ -58,6 +58,9 @@
   var NO_RESP_STREAK = 0; /* v1.6：连续点击无确认响应计数，达 3 次当日停，防无效重试 */
   var AUTO_STOP_TODAY = 0;/* v1.6：当日自动任务熔断（连续无响应 / 风控），原生据此停止自动导航 */
   var lastIdleAt = Date.now(); /* v1.6：低频心跳，便于定位「停在哪个页面、为何不动」 */
+  var pageIdleStreak = 0;      /* v1.7：连续 tick 无候选计数，判定当前页任务已完成 */
+  var autoPageDone = 0;        /* v1.7：当前页确认完成，原生据此切下一页（事件驱动，不按固定时间） */
+  var autoPageUrl = '';
   var LOG = [];
   var lastAct = 0;
   var lastActText = '';
@@ -92,6 +95,7 @@
       STATS.zeroGain = 0; STATS.l2Explicit = 0;
       SERVER_QUOTA = -1; WATCHDOG_STOP = 0;
       NO_RESP_STREAK = 0; AUTO_STOP_TODAY = 0;
+      pageIdleStreak = 0; autoPageDone = 0; autoPageUrl = '';
       seenToday = {};
       /* L3 处罚锁与场景黑名单跨日保留，不因换日自动解锁 */
       if (COOL_UNTIL < now() && !PUNISH_LOCK) { COOL_REASON = ''; COOL_LEVEL = 0; }
@@ -427,13 +431,28 @@
     ensureDay();
     if (CFG.enabled && checkDomRisk()) return;
     if (now() - booted < 8000) return;
+    /* v1.7 事件驱动：连续 3 次 tick(6s) 无可见可点任务、无在途点击，才判定本页任务已完成。
+       任务多的页自然停留久，任务少的页完成后即切，不按固定时间切换。 */
+    var pc = pendingCount();
+    if (CFG.enabled && !PUNISH_LOCK && COOL_UNTIL <= now() && !AUTO_STOP_TODAY &&
+        !pendingClick && goodPage() && pc === 0) {
+      pageIdleStreak++;
+      if (pageIdleStreak >= 3 && !autoPageDone) {
+        autoPageDone = 1;
+        autoPageUrl = String(location.href || '').split('?')[0];
+        log('AUTO page done ' + autoPageUrl.slice(0, 110));
+      }
+    } else {
+      pageIdleStreak = 0;
+      autoPageDone = 0;
+    }
     /* v1.6 低频心跳（60s）：明确写出当前页面、DOM候选数、待完成数与冷却，避免「0日志无法定位」 */
     if (now() - lastIdleAt >= 60000) {
       lastIdleAt = now();
       try {
         var nAll = document.querySelectorAll('a,button,span,div[role="button"],[class*="btn"],[class*="task"]').length;
         log('IDLE ' + String(location.href || '').split('?')[0].slice(0, 90) +
-            ' nodes=' + nAll + ' pending=' + pendingCount() + ' attempt=' + STATS.attempt +
+            ' nodes=' + nAll + ' pending=' + pc + ' attempt=' + STATS.attempt +
             ' cool=' + (COOL_UNTIL > now() ? Math.ceil((COOL_UNTIL - now()) / 60000) + 'm' : '0m') +
             (AUTO_STOP_TODAY ? ' AUTO_STOP' : ''));
       } catch (e) {}
@@ -519,12 +538,14 @@
     if (PUNISH_LOCK) { log('MANUAL blocked by L3 punish lock'); return; }
     if (COOL_UNTIL > now()) { log('MANUAL blocked by cooldown'); return; }
     AUTO_STOP_TODAY = 0; NO_RESP_STREAK = 0; lastAct = 0;
+    pageIdleStreak = 0; autoPageDone = 0;
     runOne();
   };
   window.__tbwtClearCooldown = function () {
     COOL_UNTIL = 0; COOL_REASON = ''; COOL_LEVEL = 0; PUNISH_LOCK = 0; SCENE_BAN = {};
     SERVER_QUOTA = -1; WATCHDOG_STOP = 0; STATS.zeroGain = 0; STATS.l2Explicit = 0;
     AUTO_STOP_TODAY = 0; NO_RESP_STREAK = 0;
+    pageIdleStreak = 0; autoPageDone = 0;
     log('COOLDOWN cleared manually (user confirmed)');
   };
   /* 当前页面可见、未点过且未超单类上限的待完成任务数（供悬浮窗实时显示） */
@@ -570,6 +591,8 @@
       punishLock: PUNISH_LOCK,
       autoStop: AUTO_STOP_TODAY,
       noResp: NO_RESP_STREAK,
+      autoPageDone: autoPageDone,
+      autoPageUrl: autoPageUrl,
       serverQuota: SERVER_QUOTA,
       watchdog: WATCHDOG_STOP,
       sceneBan: Object.assign({}, SCENE_BAN),

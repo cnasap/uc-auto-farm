@@ -15,7 +15,7 @@
 #import "TBWoolTasks_JS.h"
 
 #define TBWT_PRE @"tbwt_"
-#define TBWG_VER @"TBWoolTasks v1.6 (iOS14.4) [开TB自动静默+风控熔断+日志降噪]"
+#define TBWG_VER @"TBWoolTasks v1.7 (iOS14.4) [按页完成换页+风控熔断+日志降噪]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
@@ -161,6 +161,16 @@ static NSTimeInterval tbwgWdLastLog = 0; /* watchdog 日志 10 分钟最多 1 �
   /* 熔断只置位不复位，防旧 WebView 的 autoStop=0 回调覆盖新状态；复位走手动清冷却/跨日 */
   NSNumber *as = d[@"autoStop"];
   if ([as isKindOfClass:[NSNumber class]] && [as boolValue]) [self setFlag:@"autoStop" val:YES];
+  /* v1.7 页面完成信号：由原生比对 URL 后消费并清零，避免旧 WebView 回调误触发换页 */
+  NSNumber *pd = d[@"autoPageDone"];
+  if ([pd isKindOfClass:[NSNumber class]] && [pd boolValue]) {
+    [self setFlag:@"autoPageDone" val:YES];
+    NSString *pu = d[@"autoPageUrl"];
+    if ([pu isKindOfClass:[NSString class]] && [pu length]) {
+      [[self defs] setObject:pu forKey:[self k:@"autoPageUrl"]];
+      [[self defs] synchronize];
+    }
+  }
   /* 实时任务状态供悬浮窗显示：正在完成 / 最近完成 / 待完成数量 / 跳过数量 */
   NSString *cur = d[@"current"];
   if ([cur isKindOfClass:[NSString class]]) {
@@ -438,7 +448,7 @@ static void TBWGRefreshConfig(void);
     @{@"key": @"feed",   @"label": @"收饲料 / 领饲料",  @"desc": @"农场饲料收取（L1 降权即停）"},
     @{@"key": @"browse", @"label": @"浏览 / 逛逛",      @"desc": @"浏览类任务（默认关）"},
     @{@"key": @"reward", @"label": @"普通可领奖励",     @"desc": @"普通领奖，不含福气/抢兑"},
-    @{@"key": @"autoOpen", @"label": @"打开TB自动进任务页", @"desc": @"每天最多2次，熔断即停"}
+    @{@"key": @"autoOpen", @"label": @"打开TB自动依次完成任务页", @"desc": @"本页完成后才换页，熔断即停"}
   ];
   for (NSDictionary *it in items) {
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 18)];
@@ -628,6 +638,8 @@ static void TBWGRefreshConfig(void);
     [d removeObjectForKey:[NSString stringWithFormat:@"%@sceneBan", TBWT_PRE]];
     [d removeObjectForKey:[NSString stringWithFormat:@"%@riskLevel", TBWT_PRE]];
     [d removeObjectForKey:[NSString stringWithFormat:@"%@autoStop", TBWT_PRE]];
+    [d removeObjectForKey:[NSString stringWithFormat:@"%@autoPageDone", TBWT_PRE]];
+    [d removeObjectForKey:[NSString stringWithFormat:@"%@autoPageUrl", TBWT_PRE]];
     [d synchronize];
     [TBWGStore log:@"COOLDOWN / L3 LOCK / AUTO_STOP cleared by user (confirm 24-72h rest first)"];
     TBWGAdminJS(@"window.__tbwtClearCooldown&&window.__tbwtClearCooldown()");
@@ -796,12 +808,21 @@ static void TBWGDrain(void) {
   }
 }
 
-/* v1.6：打开 TB 自动进入白名单任务页，JS 静默完成页内安全任务，无需手动进页面。
-   严格限流：每天最多 2 次导航（签到页 -> 农场页），间隔 40s；
-   命中自动熔断/冷却/L3/每日上限即停，不重试、不跳外部 APP、不构造接口请求。 */
+/* v1.7：打开 TB 自动依次静默完成任务页（事件驱动，不按固定时间切换）。
+   队列 = 签到页 -> 农场页；仅当 JS 连续 6s 判定当前页无可点任务(autoPageDone + URL 匹配)，
+   才等待 6s 结算后切下一页；任务多的页自然停留久，任务少的页完成后即切。
+   每天每页最多进 1 次；命中熔断/冷却/L3/每日上限即停；单页 >10min 无完成信号则停止不强制跳转。 */
+static NSArray *TBWGAutoPages(void) {
+  return @[
+    @"https://pages-fast.m.taobao.com/wow/z/vip/hbqd5/qd",
+    @"https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm"
+  ];
+}
 static NSTimeInterval tbwgAutoFirstAt = 0;
-static NSTimeInterval tbwgAutoNextAt = 0;
+static NSTimeInterval tbwgAutoWaitUntil = 0;  /* 收到本页完成信号后的结算等待 */
+static NSTimeInterval tbwgAutoEnterAt = 0;    /* 进入当前页的时间，用于 >10min 兜底停 */
 static void TBWGAutoOpen(void) {
+  NSArray *pages = TBWGAutoPages();
   if (![TBWGStore flag:@"enabled" def:NO]) return;
   if (![TBWGStore flag:@"autoOpen" def:YES]) return;
   if ([TBWGStore flag:@"autoStop" def:NO]) return;
@@ -814,17 +835,50 @@ static void TBWGAutoOpen(void) {
   NSString *day = [f stringFromDate:[NSDate date]];
   NSString *dayKey = [NSString stringWithFormat:@"%@autoDay", TBWT_PRE];
   NSString *stageKey = [NSString stringWithFormat:@"%@autoStage", TBWT_PRE];
+  NSString *doneKey = [NSString stringWithFormat:@"%@autoPageDone", TBWT_PRE];
+  NSString *doneUrlKey = [NSString stringWithFormat:@"%@autoPageUrl", TBWT_PRE];
   if (![[ud stringForKey:dayKey] isEqualToString:day]) {
     [ud setObject:day forKey:dayKey];
     [ud setInteger:0 forKey:stageKey];
+    [ud removeObjectForKey:doneKey];
+    [ud removeObjectForKey:doneUrlKey];
     [ud synchronize];
     tbwgAutoFirstAt = t + 6.0;
-    tbwgAutoNextAt = 0;
-    [TBWGStore log:@"AUTO armed (daily reset, max 2 opens)"];
+    tbwgAutoWaitUntil = 0;
+    tbwgAutoEnterAt = 0;
+    [TBWGStore log:[NSString stringWithFormat:@"AUTO armed (daily reset, %lu pages)", (unsigned long)pages.count]];
   }
   int stage = (int)[ud integerForKey:stageKey];
-  if (stage >= 2) return;
-  if (t < tbwgAutoFirstAt || t < tbwgAutoNextAt) return;
+  if (stage > (int)pages.count) return;
+  if (stage > 0 && tbwgAutoEnterAt == 0) tbwgAutoEnterAt = t; /* 重启恢复：视为刚进入当前页 */
+  NSString *curTarget = stage > 0 && stage <= (int)pages.count ? pages[stage - 1] : nil;
+  BOOL done = [ud boolForKey:doneKey];
+  NSString *doneUrl = [ud stringForKey:doneUrlKey];
+  BOOL pageDone = done && curTarget && [doneUrl isEqualToString:curTarget];
+  /* 最后一页也完成 -> 记录全部完成，不再换页 */
+  if (stage == (int)pages.count) {
+    if (pageDone) {
+      [ud setInteger:stage + 1 forKey:stageKey];
+      [ud removeObjectForKey:doneKey]; [ud removeObjectForKey:doneUrlKey]; [ud synchronize];
+      [TBWGStore log:@"AUTO all pages done (no further switch)"];
+    }
+    return;
+  }
+  /* 当前页已完成：首次收到信号时设 6s 结算等待，再切下一页 */
+  if (stage > 0 && pageDone && tbwgAutoWaitUntil == 0) {
+    tbwgAutoWaitUntil = t + 6.0;
+    [ud removeObjectForKey:doneKey]; [ud removeObjectForKey:doneUrlKey]; [ud synchronize];
+    [TBWGStore log:[NSString stringWithFormat:@"AUTO page done %@ -> next in 6s", curTarget]];
+  }
+  /* 兜底防卡死：单页超过 10 分钟仍无完成信号，停并记日志，不强制抢切 */
+  if (stage > 0 && tbwgAutoEnterAt > 0 && t - tbwgAutoEnterAt > 600) {
+    [TBWGStore setFlag:@"autoStop" val:YES];
+    [TBWGStore log:[NSString stringWithFormat:@"AUTO stop: page stuck >10min %@", curTarget]];
+    return;
+  }
+  /* 首次进入等 6s；后续必须已收到本页完成信号且 6s 结算等待到期 */
+  if (stage == 0) { if (t < tbwgAutoFirstAt) return; }
+  else { if (tbwgAutoWaitUntil == 0 || t < tbwgAutoWaitUntil) return; }
   NSDictionary *stats = [ud objectForKey:[NSString stringWithFormat:@"%@stats", TBWT_PRE]];
   NSInteger attempt = [stats[@"attempt"] integerValue];
   if (attempt >= [TBWGStore num:@"dailyCap" def:30]) {
@@ -834,9 +888,7 @@ static void TBWGAutoOpen(void) {
   NSArray *arr;
   @synchronized (tbwgWebs) { arr = [tbwgWebs allObjects]; }
   if (!arr.count) return;
-  NSString *url = stage == 0
-    ? @"https://pages-fast.m.taobao.com/wow/z/vip/hbqd5/qd"
-    : @"https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm";
+  NSString *url = pages[stage];
   WKWebView *w = nil;
   for (WKWebView *cand in arr) {
     NSString *cur = cand.URL.absoluteString ?: @"";
@@ -848,9 +900,10 @@ static void TBWGAutoOpen(void) {
     @"(function(){var u='%@';if(location.href.indexOf(u.split('?')[0])<0){location.href=u;return 1;}return 0;})()", url];
   @try { [w evaluateJavaScript:js completionHandler:nil]; } @catch (NSException *e) { return; }
   [ud setInteger:stage + 1 forKey:stageKey];
-  [ud synchronize];
-  tbwgAutoNextAt = t + 40.0;
-  [TBWGStore log:[NSString stringWithFormat:@"AUTO open %d/2 %@", stage + 1, url]];
+  [ud removeObjectForKey:doneKey]; [ud removeObjectForKey:doneUrlKey]; [ud synchronize];
+  tbwgAutoEnterAt = t;
+  tbwgAutoWaitUntil = 0;
+  [TBWGStore log:[NSString stringWithFormat:@"AUTO open %d/%lu %@", stage + 1, (unsigned long)pages.count, url]];
 }
 
 static void TBWGPumpOnce(BOOL manual) {
