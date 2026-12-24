@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.94';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.95';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1227,11 +1227,13 @@ static NSString *QKInjectJS(void) {
     @"if(!isCoin()&&checkBack()){return;}\n"
     @"if(isCoin()&&A.coin&&A.coin.done){try{ucCoinDomStep();}catch(e){}return;}\n"
     @"try{if(isCoin()){var rcC=riskCoolLeft('coin');if(rcC>0){if(!A.riskCoolLog||Date.now()-A.riskCoolLog>30000){A.riskCoolLog=Date.now();P('RISK coin cooling left '+Math.round(rcC/60000)+'min -> skip coin');}A.uiMsg='风控冷却 剩'+Math.round(rcC/60000)+'分';return;}}else if(isFarm()){var rcF=riskCoolLeft('farm');if(rcF>0&&A.phase!=='done'){if(!A.riskCoolLog||Date.now()-A.riskCoolLog>30000){A.riskCoolLog=Date.now();P('RISK farm cooling left '+Math.round(rcF/60000)+'min -> skip farm');}A.uiMsg='风控冷却 剩'+Math.round(rcF/60000)+'分';if(window.__qkafCoin!==0&&riskCoolLeft('coin')<=0&&(!A.rcJumpAt||Date.now()-A.rcJumpAt>300000)){A.rcJumpAt=Date.now();P('RISK farm cooling -> go coin (not cross-block)');setTimeout(function(){try{location.href='https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true&compass_params=name:uclitewelfarenew&uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp';}catch(e){}},1500);}return;}}}catch(e){}\n"
+    @"/* v3.95: 农场开关关闭时，农场侧任何动作都不做（之前开关只管部分流程） */\n"
+    @"if(window.__qkafFarm===0&&isFarm()&&!isCoin()){if(!A.offFarmLog||Date.now()-A.offFarmLog>60000){A.offFarmLog=Date.now();P('SWITCH farm=0 -> farm actions stopped');}return;}\n"
     @"if(isFarm()&&A.phase!=='done'&&!isCoin()&&!lockOk()){A.uiMsg='另一窗口运行中';return;}\n"
     @"if(A.busy){var bd=Date.now()-A.busyAt;if(bd>110000){A.busy=0;P('WD 110s stuck -> reload');try{setTimeout(function(){location.reload();},400);}catch(e){}return;}if(bd>75000){A.busy=0;A.phase='boot';A.phaseAt=Date.now();P('WD 75s reset phase -> boot');return;}if(bd>30000){A.busy=0;P('WD 30s busy reset');}else{return;}}\n"
     @"switch(A.phase){\n"
     @"case 'boot':doBoot();break;\n"
-    @"case 'home':doHome();break;\n"
+    @"case 'home':doHome();try{farmAdStep();}catch(e){}break;\n"
     @"case 'water':doWater();break;\n"
     @"case 'signin':doSignin();break;\n"
     @"case 'tasklist':doTasklist();break;\n"
@@ -1620,9 +1622,10 @@ static void QKTrySkipAd(void) {
             }
             if (!raw.length) continue;
             NSString *txt = [[[raw stringByReplacingOccurrencesOfString:@" " withString:@""] stringByReplacingOccurrencesOfString:@"\n" withString:@""] stringByReplacingOccurrencesOfString:@"\t" withString:@""];
-            if (!txt.length || txt.length > 12) continue;
-            BOOL isSkip = [txt hasPrefix:@"跳过"] || [txt hasPrefix:@"Skip"] || [txt hasPrefix:@"SKIP"];
-            BOOL isClose = [txt isEqualToString:@"关闭"] || [txt isEqualToString:@"关闭广告"] || [txt isEqualToString:@"×"] || [txt isEqualToString:@"X"] || [txt isEqualToString:@"x"] || [txt isEqualToString:@"领取奖励"] || [txt isEqualToString:@"开心收下"] || [txt containsString:@"直接退出"] || [txt containsString:@"残忍离开"] || [txt containsString:@"残忍退出"] || [txt containsString:@"坚持退出"] || [txt isEqualToString:@"退出"] || [txt isEqualToString:@"确定退出"] || [txt isEqualToString:@"确认退出"] || [txt isEqualToString:@"立即退出"] || [txt isEqualToString:@"确定"] || [txt isEqualToString:@"确认"];
+            if (!txt.length || txt.length > 24) continue;
+            /* v3.95: 广告页跳过按钮常是「27s | 跳过」「去体验15秒｜跳过」，必须包含式匹配 */
+            BOOL isSkip = [txt containsString:@"跳过"] || [txt containsString:@"Skip"] || [txt containsString:@"SKIP"];
+            BOOL isClose = [txt containsString:@"关闭"] || [txt isEqualToString:@"收起"] || [txt isEqualToString:@"×"] || [txt isEqualToString:@"X"] || [txt isEqualToString:@"x"] || [txt isEqualToString:@"领取奖励"] || [txt isEqualToString:@"开心收下"] || [txt containsString:@"直接退出"] || [txt containsString:@"残忍离开"] || [txt containsString:@"残忍退出"] || [txt containsString:@"坚持退出"] || [txt isEqualToString:@"退出"] || [txt isEqualToString:@"确定退出"] || [txt isEqualToString:@"确认退出"] || [txt isEqualToString:@"立即退出"] || [txt isEqualToString:@"确定"] || [txt isEqualToString:@"确认"];
             if (isSkip) { if (!bestSkip) { bestSkip = v; bestSkipTxt = txt; bestSkipWin = kw; } }
             else if (isClose) { if (!bestClose) { bestClose = v; bestCloseTxt = txt; bestCloseWin = kw; } }
         }
@@ -1806,7 +1809,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.94 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.95 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
