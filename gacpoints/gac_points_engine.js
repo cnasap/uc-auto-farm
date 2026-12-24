@@ -212,11 +212,22 @@
 
   window.__gacpSetConfig = function (json) {
     try {
-      var c = JSON.parse(json);
-      for (var k in CFG) if (Object.prototype.hasOwnProperty.call(c, k)) CFG[k] = c[k];
+      /* 原生侧两种传参都兼容: JS 字符串字面量 或 JSON 对象字面量。
+         旧版传对象字面量时 JSON.parse 收到 "[object Object]" -> CFG err 刷屏且配置不生效。 */
+      var c = (typeof json === 'string') ? JSON.parse(json) : (json || {});
+      if (!c || typeof c !== 'object') { log('CFG err bad type ' + typeof json); return; }
+      var changed = false;
+      for (var k in CFG) if (Object.prototype.hasOwnProperty.call(c, k)) {
+        if (CFG[k] !== c[k]) changed = true;
+        CFG[k] = c[k];
+      }
       ensureDay();
-      log('CFG ' + JSON.stringify(CFG));
-      if (CFG.enabled) { findToken(); lastAct = now() - Math.max(0, CFG.interval - 5) * 1000; }
+      if (changed) {
+        log('CFG ' + JSON.stringify(CFG));
+        /* 只在配置真正变化时拉近 lastAct；pump 每 2s 重复下发配置，
+           若每次都重置，tick 的 (interval + rand) 间隔永远不满足 -> 任务永不执行。 */
+        if (CFG.enabled) { findToken(); lastAct = now() - Math.max(0, CFG.interval - 5) * 1000; }
+      }
     } catch (e) { log('CFG err ' + String(e)); }
   };
   window.__gacpManual = function () {

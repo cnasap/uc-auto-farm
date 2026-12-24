@@ -1,7 +1,7 @@
 {
   "name": "GACPoints",
   "target": "广汽传祺 GACClient (next.gacmotor.com)",
-  "version": "1.0",
+  "version": "1.1",
   "minos": "14.4.0",
   "principle": "保号优先 / 真机WebView内执行 / 不模拟埋点 / 不绕滑块 / 不抽奖发帖",
   "default": {
@@ -25,5 +25,10 @@
     "community-api/community/api/gdou/rewardHc (发帖/评论扣豆风险)",
     "G豆大转盘自动抽奖 (每次2G豆)",
     "滑块验证码自动绕过"
+  ],
+  "fixes_1224": [
+    "__gacpSetConfig 兼容对象/字符串两种传参(修复 CFG err Unexpected identifier \"object\")",
+    "lastAct 仅在配置变化时重置, 避免 2s pump 导致 tick 永不执行",
+    "drain 对未注入JS的WebView返回空串不再误报"
   ]
 }
