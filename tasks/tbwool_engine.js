@@ -56,6 +56,7 @@
   var lastScanAt = 0;
   var LOG = [];
   var lastAct = 0;
+  var lastActText = '';
   var lastRespAt = 0;
   var booted = Date.now();
   var lastDomCheck = 0;
@@ -370,6 +371,7 @@
     }
     if (now() - lastAct < CFG.interval * 1000) return;
     lastAct = now();
+    lastActText = picked.type + ' "' + picked.txt + '"';
     seenToday[picked.key] = 1;
     STATS.byType[picked.type] = typeCount(picked.type) + 1;
     STATS.attempt++;
@@ -434,6 +436,16 @@
     SERVER_QUOTA = -1; WATCHDOG_STOP = 0; STATS.zeroGain = 0; STATS.l2Explicit = 0;
     log('COOLDOWN cleared manually (user confirmed)');
   };
+  /* 当前页面可见、未点过且未超单类上限的待完成任务数（供悬浮窗实时显示） */
+  function pendingCount() {
+    if (!CFG.enabled || PUNISH_LOCK || COOL_UNTIL > now() || !goodPage()) return 0;
+    var list = candidates();
+    var n = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (typeCount(list[i].type) < CFG.typeCap) n++;
+    }
+    return n;
+  }
   window.__tbwtUI = function () {
     ensureDay();
     var cool = COOL_UNTIL > now() ? Math.ceil((COOL_UNTIL - now()) / 60000) : 0;
@@ -456,6 +468,11 @@
         byType: Object.assign({}, STATS.byType),
         zeroGain: STATS.zeroGain, l2Explicit: STATS.l2Explicit
       },
+      /* 悬浮窗实时任务状态：正在完成 / 最近完成 / 待完成数量 / 跳过数量 */
+      current: pendingClick ? (pendingClick.type + ' "' + pendingClick.txt + '"') : '',
+      last: lastActText,
+      pending: pendingCount(),
+      skip: STATS.skip,
       coolUntil: Math.floor(COOL_UNTIL / 1000),
       coolReason: COOL_REASON,
       level: COOL_LEVEL,

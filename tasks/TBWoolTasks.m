@@ -15,7 +15,7 @@
 #import "TBWoolTasks_JS.h"
 
 #define TBWT_PRE @"tbwt_"
-#define TBWG_VER @"TBWoolTasks v1.2 (iOS14.4) [CFG修复+watchdog不阻断]"
+#define TBWG_VER @"TBWoolTasks v1.3 (iOS14.4) [两级设置+实时任务状态]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
@@ -155,6 +155,18 @@ static BOOL tbwgWdLogged = NO;   /* watchdog 日志只在 0->1 跳变写一次�
     }
     tbwgWdLogged = on;
   }
+  /* 实时任务状态供悬浮窗显示：正在完成 / 最近完成 / 待完成数量 / 跳过数量 */
+  NSString *cur = d[@"current"];
+  if ([cur isKindOfClass:[NSString class]]) {
+    if (cur.length > 0) [[self defs] setObject:cur forKey:[self k:@"current"]];
+    else [[self defs] removeObjectForKey:[self k:@"current"]];
+  }
+  NSString *last = d[@"last"];
+  if ([last isKindOfClass:[NSString class]]) [[self defs] setObject:last forKey:[self k:@"last"]];
+  NSNumber *pend = d[@"pending"];
+  if ([pend isKindOfClass:[NSNumber class]]) [self setNum:@"pending" val:[pend integerValue]];
+  NSNumber *skip = d[@"skip"];
+  if ([skip isKindOfClass:[NSNumber class]]) [self setNum:@"skip" val:[skip integerValue]];
   NSDictionary *ban = d[@"sceneBan"];
   if ([ban isKindOfClass:[NSDictionary class]]) [[self defs] setObject:ban forKey:[self k:@"sceneBan"]];
   NSString *cr = d[@"coolReason"];
@@ -204,10 +216,17 @@ static BOOL tbwgWdLogged = NO;   /* watchdog 日志只在 0->1 跳变写一次�
 @property (nonatomic, strong) UIView *panelWrap;      // 独立加到 window，非按钮子视图
 @property (nonatomic, strong) UIView *backdrop;       // 展开时全屏透明遮罩，点任意处即关闭
 @property (nonatomic, strong) UIScrollView *panel;
+@property (nonatomic, strong) UIScrollView *settingsPanel;  /* 点「设置」才出现的任务开关二级页 */
 @property (nonatomic, strong) UILabel *detailLabel;
+@property (nonatomic, strong) UILabel *currentLabel;        /* 正在完成的任务 */
+@property (nonatomic, strong) UILabel *pendingLabel;        /* 待完成任务数量 */
+@property (nonatomic, strong) UILabel *skipLabel;           /* 跳过任务数量 */
 @property (nonatomic, assign) BOOL expanded;
+@property (nonatomic, assign) BOOL settingsShown;
 @property (nonatomic, assign) CGPoint dragStart;
 - (void)buildPanel;
+- (void)buildSettingsPanel;
+- (void)showSettings:(BOOL)on;
 - (UIView *)panelHost;
 - (void)positionPanel;
 - (void)closePanel;
@@ -313,8 +332,40 @@ static void TBWGRefreshConfig(void);
   UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 24)];
   title.text = [NSString stringWithFormat:@"%@  |  安全优先", TBWG_VER];
   title.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
-  title.font = [UIFont boldSystemFontOfSize:13];
-  [self.panel addSubview:title]; y += 30;
+  title.font = [UIFont boldSystemFontOfSize:12];
+  [self.panel addSubview:title]; y += 28;
+
+  /* 打开即显示：正在完成的任务 / 待完成任务数量 / 跳过任务数量 */
+  UIView *card = [[UIView alloc] initWithFrame:CGRectMake(12, y, w - 24, 76)];
+  card.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.07];
+  card.layer.cornerRadius = 8;
+  [self.panel addSubview:card];
+  self.currentLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y + 6, w - 40, 22)];
+  self.pendingLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y + 30, w - 40, 20)];
+  self.skipLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y + 52, w - 40, 20)];
+  for (UILabel *l in @[self.currentLabel, self.pendingLabel, self.skipLabel]) {
+    l.textColor = [UIColor whiteColor];
+    l.font = [UIFont systemFontOfSize:11];
+    l.numberOfLines = 1;
+    l.adjustsFontSizeToFitWidth = YES;
+    l.minimumScaleFactor = 0.7;
+    [self.panel addSubview:l];
+  }
+  self.currentLabel.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
+  y += 84;
+
+  /* 参照 AntForestPort：总开关是唯一例外的常驻开关；任务级开关全部收进「设置」二级页 */
+  UILabel *mainLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 28)];
+  mainLabel.text = @"总开关（默认关）";
+  mainLabel.textColor = [UIColor whiteColor];
+  mainLabel.font = [UIFont boldSystemFontOfSize:12];
+  [self.panel addSubview:mainLabel];
+  UISwitch *mainSw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, y, 51, 31)];
+  mainSw.on = [TBWGStore flag:@"enabled" def:NO];
+  objc_setAssociatedObject(mainSw, "tbwg_key", @"enabled", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [mainSw addTarget:self action:@selector(onSwitch:) forControlEvents:UIControlEventValueChanged];
+  [self.panel addSubview:mainSw];
+  y += 38;
 
   self.detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 56)];
   self.detailLabel.textColor = [UIColor lightGrayColor];
@@ -322,28 +373,71 @@ static void TBWGRefreshConfig(void);
   self.detailLabel.numberOfLines = 3;
   [self.panel addSubview:self.detailLabel]; y += 62;
 
+  NSArray *btns = @[@"设置", @"手动触发一次", @"清除风控冷却", @"清空日志", @"收起"];
+  NSArray *tags = @[@704, @700, @701, @702, @703];
+  CGFloat bw = (w - 36) / 2;
+  for (int i = 0; i < btns.count; i++) {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.frame = CGRectMake(14 + (i % 2) * (bw + 8), y + (i / 2) * 38, bw, 32);
+    [b setTitle:btns[i] forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0] forState:UIControlStateNormal];
+    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.10];
+    b.layer.cornerRadius = 8;
+    b.tag = [tags[i] integerValue];
+    [b addTarget:self action:@selector(onButton:) forControlEvents:UIControlEventTouchUpInside];
+    [self.panel addSubview:b];
+  }
+  y += 122;
+  self.panel.contentSize = CGSizeMake(w, y + 10);
+  [self.panelWrap addSubview:self.panel];
+  [self buildSettingsPanel];
+  [self.panelWrap addSubview:handle];
+  [host addSubview:self.panelWrap];
+  [self positionPanel];
+}
+/* 点「设置」才展开的任务独立开关页（AntForestPort「功能设置」风格） */
+- (void)buildSettingsPanel {
+  CGFloat w = 290, h = 430;
+  self.settingsPanel = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 26, w, h - 26)];
+  self.settingsPanel.backgroundColor = [UIColor clearColor];
+  self.settingsPanel.hidden = YES;
+  CGFloat y = 12;
+  UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 22)];
+  title.text = @"功能设置 · 任务独立开关";
+  title.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
+  title.font = [UIFont boldSystemFontOfSize:13];
+  [self.settingsPanel addSubview:title]; y += 24;
+  UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 18)];
+  tip.text = @"总开关在主面板；关闭的任务 0 请求";
+  tip.textColor = [UIColor lightGrayColor];
+  tip.font = [UIFont systemFontOfSize:10];
+  [self.settingsPanel addSubview:tip]; y += 26;
+
   NSArray *items = @[
-    @{@"key": @"enabled", @"label": @"总开关（默认关）"},
-    @{@"key": @"sign",    @"label": @"签到 / 打卡"},
-    @{@"key": @"feed",    @"label": @"收饲料 / 领饲料"},
-    @{@"key": @"browse",  @"label": @"浏览 / 逛逛"},
-    @{@"key": @"reward",  @"label": @"普通可领奖励"}
+    @{@"key": @"sign",   @"label": @"签到 / 打卡",      @"desc": @"每日签到与打卡（低风险）"},
+    @{@"key": @"feed",   @"label": @"收饲料 / 领饲料",  @"desc": @"农场饲料收取（L1 降权即停）"},
+    @{@"key": @"browse", @"label": @"浏览 / 逛逛",      @"desc": @"浏览类任务（默认关）"},
+    @{@"key": @"reward", @"label": @"普通可领奖励",     @"desc": @"普通领奖，不含福气/抢兑"}
   ];
   for (NSDictionary *it in items) {
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 28)];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 18)];
     l.text = it[@"label"];
     l.textColor = [UIColor whiteColor];
-    l.font = [UIFont systemFontOfSize:12];
-    [self.panel addSubview:l];
-    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, y, 51, 31)];
+    l.font = [UIFont boldSystemFontOfSize:12];
+    [self.settingsPanel addSubview:l];
+    UILabel *d = [[UILabel alloc] initWithFrame:CGRectMake(14, y + 18, w - 90, 16)];
+    d.text = it[@"desc"];
+    d.textColor = [UIColor lightGrayColor];
+    d.font = [UIFont systemFontOfSize:10];
+    [self.settingsPanel addSubview:d];
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, y + 5, 51, 31)];
     sw.on = [TBWGStore flag:it[@"key"] def:[it[@"key"] isEqualToString:@"sign"] || [it[@"key"] isEqualToString:@"feed"]];
-    sw.tag = [it[@"key"] hash] & 0xFFFF;
     objc_setAssociatedObject(sw, "tbwg_key", it[@"key"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [sw addTarget:self action:@selector(onSwitch:) forControlEvents:UIControlEventValueChanged];
-    [self.panel addSubview:sw];
-    y += 36;
+    [self.settingsPanel addSubview:sw];
+    y += 44;
   }
-  y += 6;
+  y += 4;
   for (int i = 0; i < 2; i++) {
     BOOL isInterval = (i == 0);
     NSString *key = isInterval ? @"interval" : @"dailyCap";
@@ -357,40 +451,48 @@ static void TBWGRefreshConfig(void);
     l.textColor = [UIColor whiteColor];
     l.font = [UIFont systemFontOfSize:11];
     l.tag = 900 + i;
-    [self.panel addSubview:l];
+    [self.settingsPanel addSubview:l];
     UISlider *sl = [[UISlider alloc] initWithFrame:CGRectMake(14, y + 22, w - 28, 24)];
     sl.minimumValue = lo; sl.maximumValue = hi;
     sl.value = [TBWGStore num:key def:def];
     sl.tag = 800 + i;
     objc_setAssociatedObject(sl, "tbwg_key", key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [sl addTarget:self action:@selector(onSlider:) forControlEvents:UIControlEventValueChanged];
-    [self.panel addSubview:sl];
+    [self.settingsPanel addSubview:sl];
     y += 52;
   }
-
-  NSArray *btns = @[@"手动触发一次", @"清除风控冷却", @"清空日志", @"收起"];
-  CGFloat bw = (w - 36) / 2;
-  for (int i = 0; i < btns.count; i++) {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    b.frame = CGRectMake(14 + (i % 2) * (bw + 8), y + (i / 2) * 38, bw, 32);
-    [b setTitle:btns[i] forState:UIControlStateNormal];
-    [b setTitleColor:[UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0] forState:UIControlStateNormal];
-    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.10];
-    b.layer.cornerRadius = 8;
-    b.tag = 700 + i;
-    [b addTarget:self action:@selector(onButton:) forControlEvents:UIControlEventTouchUpInside];
-    [self.panel addSubview:b];
-  }
-  y += 84;
-  self.panel.contentSize = CGSizeMake(w, y + 10);
-  [self.panelWrap addSubview:self.panel];
-  [self.panelWrap addSubview:handle];
-  [host addSubview:self.panelWrap];
-  [self positionPanel];
+  UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
+  back.frame = CGRectMake(14, y + 6, w - 28, 32);
+  [back setTitle:@"返回主面板" forState:UIControlStateNormal];
+  [back setTitleColor:[UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0] forState:UIControlStateNormal];
+  back.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.10];
+  back.layer.cornerRadius = 8;
+  back.tag = 705;
+  [back addTarget:self action:@selector(onButton:) forControlEvents:UIControlEventTouchUpInside];
+  [self.settingsPanel addSubview:back];
+  y += 48;
+  self.settingsPanel.contentSize = CGSizeMake(w, y + 10);
+  [self.panelWrap addSubview:self.settingsPanel];
+}
+- (void)showSettings:(BOOL)on {
+  self.settingsShown = on;
+  self.panel.hidden = on;
+  self.settingsPanel.hidden = !on;
+  [self refresh];
 }
 - (void)refresh {
   self.statusLabel.text = @"TB";
-  NSDictionary *st = [[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@stats", TBWT_PRE]];
+  NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+  NSString *cur = [ud objectForKey:[NSString stringWithFormat:@"%@current", TBWT_PRE]];
+  NSString *last = [ud objectForKey:[NSString stringWithFormat:@"%@last", TBWT_PRE]];
+  NSInteger pending = [TBWGStore num:@"pending" def:0];
+  NSInteger skip = [TBWGStore num:@"skip" def:0];
+  self.currentLabel.text = (cur.length > 0)
+      ? [NSString stringWithFormat:@"正在完成：%@", cur]
+      : (last.length > 0 ? [NSString stringWithFormat:@"空闲 · 最近：%@", last] : @"正在完成：空闲");
+  self.pendingLabel.text = [NSString stringWithFormat:@"待完成任务：%ld 项", (long)pending];
+  self.skipLabel.text = [NSString stringWithFormat:@"跳过任务：%ld 项", (long)skip];
+  NSDictionary *st = [ud objectForKey:[NSString stringWithFormat:@"%@stats", TBWT_PRE]];
   NSInteger cool = [TBWGStore num:@"coolUntil" def:0];
   NSInteger left = cool > (NSInteger)[[NSDate date] timeIntervalSince1970]
       ? (cool - (NSInteger)[[NSDate date] timeIntervalSince1970]) / 60 : 0;
@@ -414,6 +516,7 @@ static void TBWGRefreshConfig(void);
 }
 - (void)closePanel {
   self.expanded = NO;
+  [self showSettings:NO];
   self.panelWrap.hidden = YES;
   self.backdrop.hidden = YES;
   [self refresh];
@@ -421,6 +524,7 @@ static void TBWGRefreshConfig(void);
 - (void)onTap {
   if (self.expanded) { [self closePanel]; return; }
   self.expanded = YES;
+  [self showSettings:NO];
   [self positionPanel];
   self.panelWrap.hidden = NO;
   self.backdrop.hidden = NO;
@@ -482,7 +586,7 @@ static void TBWGRefreshConfig(void);
   NSString *key = objc_getAssociatedObject(sl, "tbwg_key");
   if (!key) return;
   [TBWGStore setNum:key val:(NSInteger)sl.value];
-  for (UIView *v in self.panel.subviews) {
+  for (UIView *v in self.settingsPanel.subviews) {
     if ([v isKindOfClass:[UILabel class]] && v.tag == 900 + sl.tag - 800) {
       ((UILabel *)v).text = [NSString stringWithFormat:@"%@: %ld",
           [key isEqualToString:@"interval"] ? @"最小间隔(秒)" : @"每日上限(次)", (long)sl.value];
@@ -509,6 +613,10 @@ static void TBWGRefreshConfig(void);
     [TBWGStore clearLog];
   } else if (b.tag == 703) {
     [self closePanel];
+  } else if (b.tag == 704) {
+    [self showSettings:YES];
+  } else if (b.tag == 705) {
+    [self showSettings:NO];
   }
 }
 @end
