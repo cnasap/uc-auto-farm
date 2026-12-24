@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.80';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.81';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1123,6 +1123,62 @@ static void QKTapView(UIView *v) {
     @try { if ([v.superview respondsToSelector:@selector(accessibilityActivate)]) { BOOL (*fn2)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend; fn2(v.superview, @selector(accessibilityActivate)); } } @catch (NSException *e) {}
     @try { if ([v respondsToSelector:@selector(accessibilityActivate)]) { BOOL (*fn)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend; fn(v, @selector(accessibilityActivate)); } } @catch (NSException *e) {}
 }
+
+static void QKAdHardClose(void) {
+    NSArray *wins = [UIApplication sharedApplication].windows;
+    NSMutableArray *wd = [NSMutableArray array];
+    for (UIWindow *w in wins) { if (w.hidden) continue; [wd addObject:[NSString stringWithFormat:@"%@ %.0fx%.0f", NSStringFromClass([w class]), w.bounds.size.width, w.bounds.size.height]]; }
+    /* 1) 广告落地网页：直接 goBack 回上一页 */
+    NSMutableArray *stk = [NSMutableArray array];
+    for (UIWindow *w in wins) { if (!w.hidden && w.alpha >= 0.05) [stk addObject:w]; }
+    WKWebView *hitWv = nil; NSString *hitU = nil;
+    int g = 0;
+    while (stk.count && g++ < 4000) {
+        UIView *v = [stk lastObject]; [stk removeLastObject];
+        for (UIView *c in v.subviews) [stk addObject:c];
+        if (![v isKindOfClass:[WKWebView class]]) continue;
+        WKWebView *wv = (WKWebView *)v;
+        NSString *u = @"";
+        @try { u = [wv.URL absoluteString] ?: @""; } @catch (NSException *e) {}
+        BOOL adUrl = [u containsString:@"vctranscode"] || [u containsString:@"qhtmlext"] || [u containsString:@"pangolin"] || [u containsString:@"pglstatp"] || [u containsString:@"endcard"] || [u containsString:@"toutiao"] || [u containsString:@"tanx"] || [u containsString:@"gdt"] || [u containsString:@"sigmob"] || [u containsString:@"mintegral"];
+        if (adUrl && [wv canGoBack]) { hitWv = wv; hitU = u; break; }
+    }
+    if (hitWv) {
+        [hitWv goBack];
+        QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose goBack %@ | wins=%@", [hitU substringToIndex:MIN((NSUInteger)64, hitU.length)], [wd componentsJoinedByString:@","]]);
+        return;
+    }
+    /* 2) 广告 SDK 的缩小尺寸悬浮窗口：直接隐藏（不碰全屏主窗口、悬浮开关窗、键盘窗） */
+    CGSize ss = [UIScreen mainScreen].bounds.size;
+    for (UIWindow *w in wins) {
+        if (!w || w.hidden || w.alpha < 0.05) continue;
+        if (w == qkFloatWin) continue;
+        NSString *cn = NSStringFromClass([w class]);
+        if ([cn containsString:@"TextEffects"] || [cn containsString:@"Keyboard"] || [cn containsString:@"StatusBar"]) continue;
+        if (w.bounds.size.width < 60 || w.bounds.size.height < 60) continue;
+        if (w.bounds.size.width >= ss.width - 20 && w.bounds.size.height >= ss.height - 20) continue;
+        if (QKHasWebViewIn(w)) continue;
+        w.hidden = YES;
+        QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose hide win %@ %.0fx%.0f", cn, w.bounds.size.width, w.bounds.size.height]);
+        return;
+    }
+    /* 3) dismiss / pop 最上层 VC */
+    UIViewController *tv = QKTopVCAnyWindow(nil);
+    if (tv) {
+        if (tv.presentingViewController && !tv.isBeingDismissed) {
+            QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose dismiss %@", NSStringFromClass([tv class])]);
+            [tv dismissViewControllerAnimated:NO completion:nil];
+            return;
+        }
+        UINavigationController *nv = tv.navigationController;
+        if (nv && nv.viewControllers.count > 1) {
+            QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose pop %@ nav=%d", NSStringFromClass([tv class]), (int)nv.viewControllers.count]);
+            [nv popViewControllerAnimated:NO];
+            return;
+        }
+    }
+    QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose none wins=%@", [wd componentsJoinedByString:@","]]);
+}
 static void QKTrySkipAd(void) {
     if (!qkafEnabled) return;
     if (![NSThread isMainThread]) return;
@@ -1132,6 +1188,11 @@ static void QKTrySkipAd(void) {
     if (qkAdOn) { if (!qkAdOnAt) { qkAdOnAt = qkNowS; QKLog(@"[ADSKIP] ad context on, hold 8s before first tap"); } }
     else { qkAdOnAt = 0; }
     if (qkAdOn && qkNowS - qkAdOnAt < 8) return;
+    static NSTimeInterval qkAdHardAt = 0;
+    if (qkAdOn) {
+        if (!qkAdHardAt) qkAdHardAt = qkNowS;
+        if (qkNowS - qkAdHardAt > 18) { qkAdHardAt = qkNowS; QKAdHardClose(); return; }
+    } else { qkAdHardAt = 0; }
     NSArray *wins = [UIApplication sharedApplication].windows;
     if (!wins.count) return;
     UIView *bestSkip = nil; NSString *bestSkipTxt = nil; UIView *bestSkipWin = nil;
@@ -1344,7 +1405,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.80 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.81 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
