@@ -482,7 +482,7 @@ static void QKEnsureFloatWindow(void) {
     tv.textColor = [UIColor whiteColor];
     tv.font = [UIFont systemFontOfSize:11];
     tv.editable = NO;
-    tv.text = @"夸克农场 v2.0：进入芭芭农场页面后自动开始";
+    tv.text = @"UC极速版 · 农场/元宝 v3.89：进入农场或福利中心页面后自动开始";
     [pv addSubview:tv];
     qkPanelText = tv;
 
@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.88';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.89';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -912,7 +912,7 @@ static NSString *QKInjectJS(void) {
     @"window.__qkafUI=function(){try{\n"
     @"if(isCoin()){\n"
     @"var C=A.coin||{};var en=(window.__qkafEnabled===0?'[关]':'[开]');\n"
-    @"var cs='夸克金币 v3.62 '+en+'\\n';\n"
+    @"var cs='UC极速版·元宝 '+VER+' '+en+'\\n';\n"
     @"cs+='风控: '+riskUI()+'\\n';\n"
     @"cs+='状态: '+(C.done?'本轮完成':(C.step>=1?'运行中':'初始化'))+' 进度: '+((C.tasks&&C.tasks.length)?(Math.min(C.ti||0,C.tasks.length)+'/'+C.tasks.length):'-')+'\\n';\n"
     @"cs+='本轮已领: +'+(C.gain||0)+' 金币 次数: '+(C.budget||0)+'\\n';\n"
@@ -932,7 +932,7 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"if(!isFarm()){return '';}\n"
     @"var ph={boot:'启动检测',home:'读取农场',water:'施肥',signin:'签到',tasklist:'获取任务',complete:'做任务',award:'领取奖励',drawgift:'明日礼包',visit:'浏览任务',done:'今日完成',coin:'金币任务'};\n"
-    @"var s='UC农场 v3.62 肥'+(window.__qkafFarm===0?'关':'开')+'/元'+(window.__qkafCoin===0?'关':'开')+'\\n';\n"
+    @"var s='UC极速版·农场 '+VER+' 肥'+(window.__qkafFarm===0?'关':'开')+'/元'+(window.__qkafCoin===0?'关':'开')+'\\n';\n"
     @"s+='风控: '+riskUI()+'\\n';\n"
     @"s+='阶段: '+(ph[A.phase]||A.phase)+'  轮次: '+(A.cycle||0)+'\\n';\n"
     @"s+='已用时间: '+fmtDur(Date.now()-(A.t0||Date.now()))+'  当前阶段耗时: '+fmtDur(Date.now()-(A.phaseAt||Date.now()))+'\\n';\n"
@@ -1043,7 +1043,7 @@ static NSString *QKInjectJS(void) {
     @"case 'done':doDone();break;\n"
     @"default:break;}\n"
     @"}catch(e){P('tickErr '+String(e).slice(0,160));}};\n"
-    @"try{window.__qkafFarm=(lsGet('ucaf_off_farm','0')==='1')?0:1;window.__qkafCoin=(lsGet('ucaf_off_coin','0')==='1')?0:1;window.__qkafEnabled=(window.__qkafFarm||window.__qkafCoin)?1:0;}catch(e){}try{if(/vctranscode|qhtmlext|domparser|about:blank/i.test(String(location.href||''))){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;}}catch(e){}try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}P('UCAutoFarm v3.69 JS installed');\n"
+    @"try{window.__qkafFarm=(lsGet('ucaf_off_farm','0')==='1')?0:1;window.__qkafCoin=(lsGet('ucaf_off_coin','0')==='1')?0:1;window.__qkafEnabled=(window.__qkafFarm||window.__qkafCoin)?1:0;}catch(e){}try{if(/vctranscode|qhtmlext|domparser|about:blank/i.test(String(location.href||''))){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;}}catch(e){}try{if(lsGet('ucaf_off','0')==='1'){window.__qkafEnabled=0;window.__qkafFarm=0;window.__qkafCoin=0;P('SWITCH off persisted -> stay disabled');}}catch(e){}P('UCAutoFarm '+VER+' JS installed');\n"
     @"})();\n"
     @"\n"
         ];
@@ -1577,7 +1577,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.88 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.89 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
