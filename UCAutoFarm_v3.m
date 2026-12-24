@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.81';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.82';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -935,7 +935,9 @@ static NSString *QKInjectJS(void) {
     @"function ucCoinDomStep(){try{if(window.__qkafCoin===0){return;}if(riskCoolLeft('coin')>0){return;}if(!adPaceAllow('coin')){return;}var nx=Number(lsGet('ucaf_cdom_next','0'))||0;if(Date.now()<nx){return;}var day=todayStr();var ck='ucaf_cdom_'+day;var cnt=Number(lsGet(ck,'0'))||0;if(cnt>=80){if(!A.cdomCap){A.cdomCap=1;P('COINDOM cap 80 reached');}return;}var bl={};try{bl=JSON.parse(lsGet('ucaf_noearn_'+day,'{}')||'{}');}catch(e){bl={};}var kws=['看视频轻松赚元宝','看视频赚元宝'];var hit='';for(var i=0;i<kws.length&&!hit;i++){if(bl[kws[i]]){continue;}if(domClickBtn(kws[i])){hit=kws[i];}}if(!hit){if(bl[kws[0]]&&bl[kws[1]]&&!A.noearnLogged){A.noearnLogged=1;P('COINDOM all video tasks blacklisted(no reward) today, stop clicking');}return;}adPaceMark();lsSet(ck,String(cnt+1));lsSet('ucaf_cdom_next',String(Date.now()+26000+Math.floor(Math.random()*12000)));P('COINDOM video click ['+hit+'] #'+(cnt+1)+'/80 url='+String(location.href||'').slice(0,80));setTimeout(function(){try{var tx10=String(document.body.innerText||'').replace(/\\s+/g,' ');var m11=tx10.match(/看视频[^ ]{0,12}?\\(?(\\d+)\\/(\\d+)\\)?/);var pv=m11?Number(m11[1]):-1;P('COINDOM after 7s row :: '+(m11?m11[0]:tx10.slice(0,60)));if(pv>=0){var st={};try{st=JSON.parse(lsGet('ucaf_prog_'+day,'{}')||'{}');}catch(e){st={};}var o=st[hit]||{p:-1,n:0};if(o.p===pv){o.n=(o.n||0)+1;}else{o.n=0;}o.p=pv;st[hit]=o;lsSet('ucaf_prog_'+day,JSON.stringify(st));if(o.n>=3&&!bl[hit]){bl[hit]=1;lsSet('ucaf_noearn_'+day,JSON.stringify(bl));P('COINDOM NOEARN stuck at '+pv+'/'+(m11?m11[2]:'?')+' x'+(o.n+1)+' -> blacklist ['+hit+']');}}}catch(e){}},7000);setTimeout(function(){try{if(window.__qkafEnabled===0){return;}if(!isCoin()){var wf=lsGet('ucaf_wfurl','')||'https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true&compass_params=name:uclitewelfarenew';P('COINDOM return to walfare from '+String(location.href||'').slice(0,60));location.href=wf;}}catch(e){}},8000);}catch(e){P('COINDOM err '+String(e).slice(0,80));}}\n"
     @"function farmAdStep(){try{if(window.__qkafFarm===0){return;}if(riskCoolLeft('farm')>0){return;}if(!adPaceAllow('farm')){return;}var nx=Number(lsGet('ucaf_fad_next','0'))||0;if(Date.now()<nx){return;}var day=todayStr();var ck='ucaf_fad_'+day;var st={};try{st=JSON.parse(lsGet(ck,'{}')||'{}');}catch(e){st={};}var kw=['看视频得巨额肥料','看视频得大额肥料','浏览广告赚肥料'];var acted='';for(var q=0;q<kw.length&&!acted;q++){var key=String.fromCharCode(97+q);if(Number(st[key]||0)<10&&domClickBtn(kw[q])){st[key]=Number(st[key]||0)+1;acted=kw[q]+' '+st[key]+'/10';}}if(!acted){var nB=Number(st.b||0);if(nB<10){var els=document.querySelectorAll('div,span,p,a');for(var i=0;i<els.length&&!acted;i++){var e=els[i];if(e.children.length>2){continue;}var tx=(e.innerText||'').replace(/\\s+/g,' ').trim();if(tx.length<16&&/看视频\\s*[（(]\\s*\\d+\\s*\\/\\s*\\d+/.test(tx)){var cl=e.closest('[class]')||e;try{if(cl.click)cl.click();if(e.click)e.click();}catch(x){}st.b=nB+1;acted='bubble ['+tx+'] '+st.b+'/10';}}}}if(acted){adPaceMark();lsSet(ck,JSON.stringify(st));lsSet('ucaf_fad_next',String(Date.now()+10000+Math.floor(Math.random()*6000)));lsSet('ucaf_farmurl',String(FARM_URL));P('FARMAD click '+acted);setTimeout(function(){try{if(window.__qkafEnabled===0){return;}if(!isFarm()){var fu=lsGet('ucaf_farmurl','')||FARM_URL;P('FARMAD return to farm from '+String(location.href||'').slice(0,70));location.href=fu;}}catch(e){}},6500);}}catch(e){P('FARMAD err '+String(e).slice(0,80));}}\n"
     @"function ucAdFire(el){try{var ev=['pointerdown','touchstart','mousedown','pointerup','touchend','mouseup','click'];for(var e=0;e<ev.length;e++){try{var t=ev[e];var o;if(t.indexOf('touch')===0){o=new TouchEvent(t,{bubbles:true,cancelable:true});}else if(t.indexOf('pointer')===0){o=new PointerEvent(t,{bubbles:true,cancelable:true});}else{o=new MouseEvent(t,{bubbles:true,cancelable:true});}el.dispatchEvent(o);}catch(e2){}}try{el.click();}catch(e3){}}catch(e){}}\n"
-    @"function ucAdPageSkip(){try{var h=String(location.href||'');var ad=/ad[sx]?\\.|tanx|pangolin|endcard|snssdk|e\\.qq\\.com|gdt|kuaishou|sigmob|mintegral|applovin|doubleclick|googleads|adsystem|vctranscode|qhtmlext|pglstatp/i.test(h);var bx=document.body?String(document.body.innerText||''):'';if(!ad){if(/残忍离开|跳转后还需停留|立即获奖|继续体验/.test(bx)&&bx.length<600){ad=true;}else if(/跳过/.test(bx)&&/广告/.test(bx)&&bx.length<160){ad=true;}}if(!ad){return false;}var all=document.querySelectorAll('button,a,div,span,p,img,i');var best=null,bp=0;for(var i=0;i<all.length&&i<4000;i++){var el=all[i];var tx=String(el.innerText||el.textContent||'').replace(/\\s+/g,'');if(!tx||tx.length>10){continue;}var pri=/^(残忍离开|残忍退出|直接退出|坚持退出|立即退出|确定退出|确认退出|退出|关闭广告|跳过广告|跳过|Skip|SKIP|关闭)$/.test(tx)?4:(/^(×|X|x|✕)$/.test(tx)?3:0);if(pri>bp){bp=pri;best=el;if(pri===4){break;}}}if(best){var p=best.parentElement;try{ucAdFire(best);}catch(e4){if(p){ucAdFire(p);}}if(!ucAdPageSkip._t||Date.now()-ucAdPageSkip._t>2500){ucAdPageSkip._t=Date.now();P('ADSKIP web click \"'+String(best.innerText||best.textContent||'').replace(/\\s+/g,'').slice(0,6)+'\" n='+all.length+' url='+h.slice(0,60));}return true;}if(!ucAdPageSkip._nb||Date.now()-ucAdPageSkip._nb>7000){ucAdPageSkip._nb=Date.now();P('ADSKIP web nobtn n='+all.length+' len='+bx.length+' head='+bx.replace(/\\s+/g,' ').slice(0,70)+' url='+h.slice(0,60));}return false;}catch(e){try{P('ADSKIP web err '+e);}catch(e5){}return false;}}\n"
+    @"function ucAdPageSkip(){try{var h=String(location.href||'');var ad=/ad[sx]?\\.|tanx|pangolin|endcard|snssdk|e\\.qq\\.com|gdt|kuaishou|sigmob|mintegral|applovin|doubleclick|googleads|adsystem|vctranscode|qhtmlext|pglstatp/i.test(h);var bx=document.body?String(document.body.innerText||''):'';if(!ad){if(/残忍离开|跳转后还需停留|立即获奖|继续体验/.test(bx)&&bx.length<600){ad=true;}else if(/跳过/.test(bx)&&/广告/.test(bx)&&bx.length<160){ad=true;}}if(!ad){return false;}var all=document.querySelectorAll('button,a,div,span,p,img,i');var best=null,bp=0;for(var i=0;i<all.length&&i<4000;i++){var el=all[i];var tx=String(el.innerText||el.textContent||'').replace(/\\s+/g,'');if(!tx||tx.length>10){continue;}var pri=/^(残忍离开|残忍退出|直接退出|坚持退出|立即退出|确定退出|确认退出|退出|关闭广告|跳过广告|跳过|Skip|SKIP|关闭)$/.test(tx)?4:(/^(×|X|x|✕)$/.test(tx)?3:0);if(pri>bp){bp=pri;best=el;if(pri===4){break;}}}if(best){var p=best.parentElement;try{ucAdFire(best);}catch(e4){if(p){ucAdFire(p);}}if(!ucAdPageSkip._t||Date.now()-ucAdPageSkip._t>2500){ucAdPageSkip._t=Date.now();P('ADSKIP web click \"'+String(best.innerText||best.textContent||'').replace(/\\s+/g,'').slice(0,6)+'\" n='+all.length+' url='+h.slice(0,60));}return true;}if(!ucAdPageSkip._bh||Date.now()-ucAdPageSkip._bh>9000){ucAdPageSkip._bh=Date.now();\n"
+    @"if(history.length>1){try{P(\"ADSKIP web history back len=\"+history.length+\" url=\"+h.slice(0,50));history.back();return true;}catch(e6){}}}\n"
+    @"if(!ucAdPageSkip._nb||Date.now()-ucAdPageSkip._nb>7000){ucAdPageSkip._nb=Date.now();P('ADSKIP web nobtn n='+all.length+' len='+bx.length+' head='+bx.replace(/\\s+/g,' ').slice(0,70)+' url='+h.slice(0,60));}return false;}catch(e){try{P('ADSKIP web err '+e);}catch(e5){}return false;}}\n"
     @"window.__qkafTick=function(){try{A.tick++;if(window.__qkafEnabled===0){return;}try{if(ucAdPageSkip()){return;}}catch(e){}\n"
     @"if(A.tick%240===0&&!A.busy&&isFarm()){P('HB phase='+A.phase+' tick='+A.tick+' en='+(window.__qkafEnabled===0?'0':'1')+' left='+A.left+' url='+String(location.href||'').slice(0,70));}\n"
     @"if(!isCoin()&&checkBack()){return;}\n"
@@ -1042,8 +1044,16 @@ static UIViewController *QKTopVCAnyWindow(UIWindow **outWin) {
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
         if (!w.rootViewController || w.hidden || w.alpha < 0.05) continue;
         if (w.bounds.size.width < 50) continue;
+        NSString *wcn = NSStringFromClass([w class]);
+        if (qkFloatWin && w == qkFloatWin) continue;
+        if ([wcn containsString:@"Keyboard"] || [wcn containsString:@"TextEffects"] || [wcn containsString:@"InputWindow"] || [wcn containsString:@"Shim"] || [wcn containsString:@"StatusBar"]) continue;
         UIViewController *t = QKDeepTopVC(w.rootViewController, 0);
-        if (t) { best = t; bw = w; }
+        if (!t) continue;
+        NSString *tcn = NSStringFromClass([t class]);
+        if ([tcn containsString:@"Keyboard"] || [tcn containsString:@"InputWindow"] || [tcn containsString:@"Shim"]) continue;
+        CGSize ss2 = [UIScreen mainScreen].bounds.size;
+        BOOL full = (w.bounds.size.width >= ss2.width - 20 && w.bounds.size.height >= ss2.height - 20);
+        if (!best || full) { best = t; bw = w; if (full) break; }
     }
     if (outWin) *outWin = bw;
     return best;
@@ -1144,9 +1154,36 @@ static void QKAdHardClose(void) {
         if (adUrl && [wv canGoBack]) { hitWv = wv; hitU = u; break; }
     }
     if (hitWv) {
-        [hitWv goBack];
-        QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose goBack %@ | wins=%@", [hitU substringToIndex:MIN((NSUInteger)64, hitU.length)], [wd componentsJoinedByString:@","]]);
-        return;
+        if ([hitWv canGoBack]) {
+            [hitWv goBack];
+            QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose goBack %@ | wins=%@", [hitU substringToIndex:MIN((NSUInteger)64, hitU.length)], [wd componentsJoinedByString:@","]]);
+            return;
+        }
+        /* 广告落地页没有历史：把它所在的整层容器隐藏（保留主页面 webview） */
+        UIView *holdW = nil; UIView *curW = hitWv; int upW = 0;
+        while (curW && upW++ < 12) {
+            UIView *sup = curW.superview;
+            if (!sup) break;
+            if ([sup isKindOfClass:[UIWindow class]]) break;
+            int wvCnt = 0;
+            NSMutableArray *st2 = [NSMutableArray arrayWithObject:sup];
+            int g2 = 0;
+            while (st2.count && g2++ < 600) {
+                UIView *x = [st2 lastObject]; [st2 removeLastObject];
+                if ([x isKindOfClass:[WKWebView class]]) wvCnt++;
+                for (UIView *c in x.subviews) [st2 addObject:c];
+            }
+            if (wvCnt > 1) break;
+            if (sup.subviews.count < 1) break;
+            holdW = sup;
+            curW = sup;
+        }
+        if (holdW) {
+            holdW.hidden = YES;
+            QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose hide adweb %@ %.0fx%.0f %@", NSStringFromClass([holdW class]), holdW.frame.size.width, holdW.frame.size.height, [hitU substringToIndex:MIN((NSUInteger)48, hitU.length)]]);
+            return;
+        }
+        QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose adweb no-back-nocontainer %@", [hitU substringToIndex:MIN((NSUInteger)56, hitU.length)]]);
     }
     /* 2) 广告 SDK 的缩小尺寸悬浮窗口：直接隐藏（不碰全屏主窗口、悬浮开关窗、键盘窗） */
     CGSize ss = [UIScreen mainScreen].bounds.size;
@@ -1177,7 +1214,8 @@ static void QKAdHardClose(void) {
             return;
         }
     }
-    QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose none wins=%@", [wd componentsJoinedByString:@","]]);
+    UIViewController *tv3 = QKTopVCAnyWindow(nil);
+    QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose none wins=%@ topvc=%@", [wd componentsJoinedByString:@","], tv3 ? NSStringFromClass([tv3 class]) : @"nil"]);
 }
 static void QKTrySkipAd(void) {
     if (!qkafEnabled) return;
@@ -1405,7 +1443,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.81 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.82 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
