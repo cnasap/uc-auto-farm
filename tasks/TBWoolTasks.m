@@ -15,7 +15,7 @@
 #import "TBWoolTasks_JS.h"
 
 #define TBWT_PRE @"tbwt_"
-#define TBWG_VER @"TBWoolTasks v1.4 (iOS14.4) [收窄feed+vip签到白名单]"
+#define TBWG_VER @"TBWoolTasks v1.5 (iOS14.4) [页内browse+禁跳他APP+跨WebView持久化]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
@@ -34,6 +34,8 @@ static void TBWGRegisterWeb(WKWebView *w);
 + (void)clearLog;
 + (NSDictionary *)config;
 + (void)applyDrain:(NSDictionary *)d;
++ (NSDictionary *)loadState;
++ (void)saveState:(NSDictionary *)d;
 + (NSString *)statusText;
 @end
 
@@ -173,6 +175,20 @@ static BOOL tbwgWdLogged = NO;   /* watchdog 日志只在 0->1 跳变写一次�
   if ([cr isKindOfClass:[NSString class]] && cr.length > 0) {
     [[self defs] setObject:cr forKey:[self k:@"coolReason"]];
   }
+  [[self defs] synchronize];
+}
+/* v1.5 跨 WebView 状态持久化：仅接受最新注入 JS 实例的状态，防止旧 WebView 回调覆盖新状态 */
++ (NSDictionary *)loadState {
+  NSDictionary *d = [[self defs] objectForKey:[self k:@"state"]];
+  return [d isKindOfClass:[NSDictionary class]] ? d : nil;
+}
++ (void)saveState:(NSDictionary *)d {
+  if (![d isKindOfClass:[NSDictionary class]]) return;
+  NSNumber *b = d[@"booted"];
+  NSDictionary *old = [self loadState];
+  NSNumber *ob = old[@"booted"];
+  if (ob && b && [b longLongValue] < [ob longLongValue]) return;
+  [[self defs] setObject:d forKey:[self k:@"state"]];
   [[self defs] synchronize];
 }
 + (NSString *)statusText {
@@ -728,6 +744,23 @@ static void TBWGRefreshConfig(void) {
   TBWGAdminJS(js);
 }
 
+/* v1.5 新 WebView 注入 JS 后写回上次状态（attempt/seenToday/lastAct/冷却/场景黑名单），
+   避免跳转型页面重建 WKWebView 后状态归零、重复点击或自动节奏断档 */
+static void TBWGRestoreState(void) {
+  NSDictionary *st = [TBWGStore loadState];
+  if (!st) return;
+  NSError *err = nil;
+  NSData *data = [NSJSONSerialization dataWithJSONObject:st options:0 error:&err];
+  if (err || !data) return;
+  NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  NSString *esc = [[[json stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]
+                     stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]
+                     stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+  esc = [esc stringByReplacingOccurrencesOfString:@"\r" withString:@"\\r"];
+  NSString *js = [NSString stringWithFormat:@"window.__tbwtRestoreState&&window.__tbwtRestoreState(\"%@\")", esc];
+  TBWGAdminJS(js);
+}
+
 static void TBWGDrain(void) {
   if (!tbwgWebs) return;
   NSArray *arr;
@@ -749,6 +782,7 @@ static void TBWGDrain(void) {
           return;
         }
         [TBWGStore applyDrain:obj];
+        [TBWGStore saveState:obj];   /* v1.5 持久化完整状态，供跳转重建 WebView 后恢复 */
         if (tbwgFloat) [tbwgFloat performSelectorOnMainThread:@selector(refresh) withObject:nil waitUntilDone:NO];
       }];
     } @catch (NSException *e) {}
@@ -781,6 +815,7 @@ static void TBWGPumpOnce(BOOL manual) {
                 [TBWGStore log:@"JS injected (evaluate ok)"];
               }
               TBWGRefreshConfig();
+              TBWGRestoreState();
               if (manual) {
                 @try { [w evaluateJavaScript:@"window.__tbwtManual&&window.__tbwtManual()" completionHandler:nil]; } @catch (NSException *e3) {}
               }

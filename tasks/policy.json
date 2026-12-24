@@ -1,6 +1,6 @@
 {
   "name": "TBWoolTasks 保号策略（纯任务，无福气）",
-  "version": "1.4",
+  "version": "1.5",
   "principle": "保号优先：宁可少领/不领，绝不对抗风控；命中即停，不重试不补刷",
   "layers": {
     "L1_shadow_throttle": {
@@ -110,5 +110,10 @@
     "收窄 feed：新增 BULK_PROGRESS_DENY 统一拦截百分比/进度文案/一键施肥N次等批量按钮，去掉裸「施肥」匹配，仅保留明确单次收集/领取动作（修复实测误点「再施肥44.82%就可包邮到家啦」「一键施肥5次」）",
     "vip 签到页 https://pages-fast.m.taobao.com/wow/z/vip/hbqd5/qd 加入 PAGE_ALLOW 白名单；空任务列表判 L2 仅对 PAGE_ALLOW_CORE 生效，避免签到页空列表误封7天",
     "/precreate 预创建页加入 PAGE_DENY 并静默跳过日志，只累计 skip 不刷屏"
+  ],
+  "scope_1224_v15": [
+    "browse 只点页内纯动作(去浏览/逛一逛/去逛逛/浏览一下/去看看)，BULK_PROGRESS_DENY 增拦「浏览N秒」「得+数字」，排除「浏览15秒得+700」等跳转型任务引导按钮",
+    "新增 APP_JUMP_DENY + APP_SCHEME 硬排除：凡文案含打开/前往/跳转/拉起其它APP，或元素 href 为 tbopen/tmall/alipays 等外部 scheme 的任务一律不点，跨APP跳转任务无法静默完成故关闭",
+    "跨 WebView 状态持久化：__tbwtDrain 增 seen/lastAct/booted/lastSkip/lastScan，原生 TBWGStore saveState/loadState 落 NSUserDefaults；新 WebView 注入 JS 后 TBWGRestoreState 调 __tbwtRestoreState 写回，跳转重建后 attempt/seenToday/lastAct/冷却不归零；STATE_RESTORED 防 CFG 下发覆盖 lastAct"
   ]
 }

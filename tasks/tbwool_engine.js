@@ -54,6 +54,7 @@
   var lastSkipAt = 0;
   var lastScanSig = '';
   var lastScanAt = 0;
+  var STATE_RESTORED = 0; /* v1.5：原生已写回跨 WebView 状态，CFG 下发不再强行拉近 lastAct */
   var LOG = [];
   var lastAct = 0;
   var lastActText = '';
@@ -264,7 +265,10 @@
   var TASK_DENY = /(福气|抢兑|红包雨|充值金|话费券|抽奖|支付|下单|购买|借钱|贷款|信用卡|实名|授权|绑定|邀请|分享|拉人|助力|好友|现金|提现|充值|开通|订阅|自动续费)/;
   /* v1.4 保号收窄：进度文案、百分比、批量/多次按钮一律不点，
      实测误点「再施肥44.82%就可包邮到家啦」「一键施肥5次」即属此类 */
-  var BULK_PROGRESS_DENY = /(?:一键|连续|批量|全部|十连|多连)\s*(?:施肥|收|领|领取|做|加)|(?:施肥|浇|喂|收|领)\s*\d+\s*次|\d+(?:\.\d+)?\s*%|包邮到家|还差|还需|再施肥|进度/;
+  var BULK_PROGRESS_DENY = /(?:一键|连续|批量|全部|十连|多连)\s*(?:施肥|收|领|领取|做|加)|(?:施肥|浇|喂|收|领)\s*\d+\s*次|\d+(?:\.\d+)?\s*%|包邮到家|还差|还需|再施肥|进度|浏览\s*\d+\s*秒|得\s*\+?\d+|\+\d{2,}/;
+  /* v1.5：跳转到其它 APP 的任务无法静默完成，一律硬排除（不点、不拉起外部应用） */
+  var APP_JUMP_DENY = /(?:打开|去|前往|跳转|拉起|唤醒|安装)\s*(?:淘宝|天猫|支付宝|淘特|点淘|一淘|闲鱼|飞猪|UC|饿了么|高德|钉钉|微信|京东|拼多多|抖音|快手|美团|小红书|夸克|网易|[A-Za-z]{2,}\s*APP|应用|客户端)|跳至|跳转|打开App|去App|第三方|站外|外部APP|拉起App/i;
+  var APP_SCHEME = /^(?:tbopen|tmall|taobao|alipays|alipay|taobaoapp|eleme|dingtalk|weixin|wx|qq|jd|pinduoduo|douyin|kuaishou|meituan|ucbrowser|quark|alipayqr):/i;
 
   function goodPage() {
     var href = String(location.href || '');
@@ -282,11 +286,12 @@
     return r.width > 12 && r.height > 12 && r.top < window.innerHeight && r.bottom > 0;
   }
   function classify(txt) {
-    if (TASK_DENY.test(txt) || BULK_PROGRESS_DENY.test(txt)) return '';
+    if (TASK_DENY.test(txt) || BULK_PROGRESS_DENY.test(txt) || APP_JUMP_DENY.test(txt)) return '';
     if (/签到|打卡/.test(txt)) return 'sign';
     /* v1.4：去掉裸「施肥」匹配，仅明确单次/收集动作；批量与进度文案已由 BULK_PROGRESS_DENY 统一拦截 */
     if (/收饲料|领饲料|领取饲料|收肥料|领肥料|喂饲料|喂食|收集饲料|去施肥|单次施肥/.test(txt)) return 'feed';
-    if (/去浏览|逛一逛|去逛逛|浏览[\d一二三四五六七八九十]*秒/.test(txt)) return 'browse';
+    /* v1.5：browse 只认页内纯动作，排除「浏览15秒得+700」这类跳转型任务引导按钮 */
+    if (/^(?:去浏览|逛一逛|去逛逛|浏览一下|去看看)$/.test(txt)) return 'browse';
     if (/^领取$|^领奖$|领取奖励|接收奖励/.test(txt)) return 'reward';
     return '';
   }
@@ -314,6 +319,9 @@
       if (!visible(el)) continue;
       var txt = String(el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
       if (txt.length < 2 || txt.length > 24) continue;
+      var href = '';
+      try { href = String(el.getAttribute('href') || el.href || ''); } catch (e) {}
+      if (APP_SCHEME.test(href) || /\b(?:openInMiniapp|scheme|deeplink|externalApp)\s*=/i.test(href)) continue;
       var type = classify(txt);
       if (!type || !CFG[type]) continue;
       var key = type + '|' + txt;
@@ -429,9 +437,55 @@
         log('CFG ' + JSON.stringify(CFG));
         /* 只在配置真正变化时拉近 lastAct；pump 每 2s 重复下发配置，
            若每次都重置，tick 的 (interval + jitter) 间隔永远不满足 -> 任务永不执行。 */
-        if (CFG.enabled) lastAct = now() - Math.max(0, CFG.interval - 8) * 1000;
+        if (CFG.enabled && !STATE_RESTORED) lastAct = now() - Math.max(0, CFG.interval - 8) * 1000;
       }
     } catch (e) { log('CFG err ' + String(e)); }
+  };
+  /* v1.5 跨 WebView 状态恢复：跳转导致 WKWebView 重建时，原生把上一次 __tbwtDrain 的
+     完整状态写回新注入的 JS，避免 attempt/seenToday/lastAct/冷却 归零造成重复点击或节奏断档 */
+  window.__tbwtRestoreState = function (json) {
+    try {
+      var s = (typeof json === 'string') ? JSON.parse(json) : (json || {});
+      if (!s || typeof s !== 'object') return;
+      var t = s.stats;
+      if (t && typeof t === 'object') {
+        STATS.date = String(t.date || today());
+        STATS.attempt = Number(t.attempt) || 0;
+        STATS.success = Number(t.success) || 0;
+        STATS.fail = Number(t.fail) || 0;
+        STATS.skip = Number(t.skip) || 0;
+        STATS.risk = Number(t.risk) || 0;
+        STATS.l1 = Number(t.l1) || 0;
+        STATS.l2 = Number(t.l2) || 0;
+        STATS.l3 = Number(t.l3) || 0;
+        STATS.feedToday = Number(t.feedToday) || 0;
+        STATS.feedTotal = Number(t.feedTotal) || 0;
+        STATS.byType = (t.byType && typeof t.byType === 'object') ? Object.assign({}, t.byType) : {};
+        STATS.zeroGain = Number(t.zeroGain) || 0;
+        STATS.l2Explicit = Number(t.l2Explicit) || 0;
+      }
+      if (s.seen && typeof s.seen === 'object') seenToday = Object.assign({}, s.seen);
+      if (s.sceneBan && typeof s.sceneBan === 'object') SCENE_BAN = Object.assign({}, s.sceneBan);
+      lastAct = Number(s.lastAct) || 0;
+      booted = Number(s.booted) || 0;
+      if (!booted) booted = now();
+      COOL_UNTIL = (Number(s.coolUntil) || 0) * 1000;
+      COOL_REASON = String(s.coolReason || '');
+      COOL_LEVEL = Number(s.level) || 0;
+      PUNISH_LOCK = !!s.punishLock;
+      SERVER_QUOTA = (s.serverQuota === undefined || s.serverQuota === null) ? -1 : Number(s.serverQuota);
+      WATCHDOG_STOP = Number(s.watchdog) || 0;
+      lastActText = String(s.last || '');
+      lastSkipSig = String(s.lastSkipSig || '');
+      lastSkipAt = Number(s.lastSkipAt) || 0;
+      lastScanSig = String(s.lastScanSig || '');
+      lastScanAt = Number(s.lastScanAt) || 0;
+      STATE_RESTORED = 1;
+      ensureDay();
+      log('STATE restored attempt=' + STATS.attempt + ' seen=' + Object.keys(seenToday).length +
+          ' cool=' + (COOL_UNTIL > now() ? Math.ceil((COOL_UNTIL - now()) / 60000) + 'm' : '0m') +
+          ' bootAge=' + Math.round((now() - booted) / 1000) + 's');
+    } catch (e) { log('STATE restore err ' + String(e)); }
   };
   window.__tbwtManual = function () {
     ensureDay();
@@ -490,6 +544,14 @@
       serverQuota: SERVER_QUOTA,
       watchdog: WATCHDOG_STOP,
       sceneBan: Object.assign({}, SCENE_BAN),
+      /* v1.5 跨 WebView 持久化字段：原生保存整份 drain，新 WebView 注入后写回 __tbwtRestoreState */
+      seen: Object.assign({}, seenToday),
+      lastAct: lastAct,
+      booted: booted,
+      lastSkipSig: lastSkipSig,
+      lastSkipAt: lastSkipAt,
+      lastScanSig: lastScanSig,
+      lastScanAt: lastScanAt,
       ui: window.__tbwtUI()
     };
     LOG = [];
