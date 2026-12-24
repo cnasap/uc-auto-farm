@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.89';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.90';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -652,6 +652,11 @@ static NSString *QKInjectJS(void) {
     @"function h5ut(uc){var fu=qget('ut')||'';if(!fu){try{var m=/[?&]ut=([^&#]+)/.exec(location.href||'');if(m){fu=decodeURIComponent(m[1]);}}catch(e){}}try{if(uc&&typeof uc.Ve==='function'){return Promise.resolve(uc.Ve({params:'ut'})).then(function(d){var u='';try{u=decodeURIComponent((d&&d.ut)||'');}catch(e){u=(d&&d.ut)||'';}return u||fu;},function(e){P('h5ut Ve fail '+String(e).slice(0,60)+' useURL');return fu;});}}catch(e){P('h5ut ex '+String(e).slice(0,60));}P('h5ut fallback url len='+fu.length);return Promise.resolve(fu);}\n"
     @"\n"
     @"function ucGetUt(){return new Promise(function(resolve){var done=false;function fin(u){u=String(u||'');if(u&&u.length>20){window.__qkafUt=u;}else if(window.__qkafUt){u=window.__qkafUt;}if(!done){done=true;resolve(String(u||''));}}\n"
+    @"/* v3.90: 优先走原生 biz.ucparams（金币侧已稳定返回 48 字符 ut） */\n"
+    @"try{\n"
+    @"  getUtFor(A.signVar||0).then(function(u){P('UCUT src=ucparams len='+String(u||'').length);if(u&&u.length>20){fin(u);}else{fallback();}},function(e){P('UCUT ucparams fail');fallback();});\n"
+    @"}catch(e){fallback();}\n"
+    @"function fallback(){\n"
     @"var fu='';try{fu=qget('ut')||'';}catch(e){}\n"
     @"if(!fu){try{var mm=/[?&]ut=([^&#]+)/.exec(location.href||'');if(mm){fu=decodeURIComponent(mm[1]);}}catch(e){}}\n"
     @"function grab(x){var u='';try{if(typeof x==='string'){u=x;}else if(x&&typeof x.ut==='string'){u=x.ut;}else if(x&&x.data&&typeof x.data.ut==='string'){u=x.data.ut;}else if(x&&x.data&&typeof x.data==='string'){u=x.data;}}catch(e){}return u;}\n"
@@ -662,10 +667,11 @@ static NSString *QKInjectJS(void) {
     @"for(var i=0;i<cands.length;i++){var c=cands[i],app=null;\n"
     @"try{app=(c&&c.default&&c.default.app)||(c&&c.app)||null;}catch(e){}\n"
     @"if(app&&typeof app.getAppUtRes==='function'){tried=true;\n"
-    @"(function(ap){Promise.resolve(ap.getAppUtRes()).then(function(x){var u=grab(x);P('UCUT src=app len='+u.length);fin(u||fu);},function(e){P('UCUT app fail '+String(e).slice(0,40));fin(fu);});})(app);\n"
-    @"break;}}}}catch(e){P('UCUT ex '+String(e).slice(0,60));}\n"
+    @"(function(ap){Promise.resolve(ap.getAppUtRes()).then(function(x){var u=grab(x);P('UCUT src=app len='+u.length);fin(u||fu);},function(e){P('UCUT app fail');fin(fu);});})(app);\n"
+    @"break;}}}}catch(e){P('UCUT ex '+String(e).slice(0,50));}\n"
     @"if(tried){return;}\n"
-    @"P('UCUT url len='+fu.length);fin(fu);});}\n"
+    @"P('UCUT url len='+fu.length);fin(fu);}\n"
+    @"});}\n"
     @"function ucSign(text){return new Promise(function(resolve){try{var r=getWp();var m=r&&r(17417);if(m&&typeof m.jt==='function'){Promise.resolve(m.jt({text:text,salt:SALT})).then(function(x){var sg='';if(typeof x==='string'){sg=x;}else if(x&&typeof x.sign==='string'){sg=x.sign;}else if(x&&x.data&&typeof x.data.sign==='string'){sg=x.data.sign;}else if(x&&typeof x.output_text==='string'){sg=x.output_text;}resolve(sg);},function(e){P('UCSIGN err '+String(e).slice(0,60));resolve('');});return;}P('UCSIGN no jt');}catch(e){P('UCSIGN ex '+String(e).slice(0,60));}resolve('');});}\n"
     @"var UCPQ='uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp';\n"
     @"function ucPostQ(path,body,qs){try{var u=HOST+path+'?__t='+Date.now()+'&appId='+APP+'&kps='+encodeURIComponent(getKps())+'&requestId='+encodeURIComponent(body.requestId||'')+'&fve=2.12.1&'+UCPQ+(qs?'&'+qs:'');return fetch(u,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json();});}catch(e){return Promise.reject(e);}}\n"
@@ -710,7 +716,7 @@ static NSString *QKInjectJS(void) {
     @"function ucCoin2Claim(tids,kps,ut){var rid=uuid();kps=ucCoinKps()||kps;var appId='_dft_uclite_piggy';var MC='8ee46ec7f90543a290e8667c02c0ecb2';return ucRawUt().then(function(raw){var cs=[ut];if(raw&&raw!==ut){cs.push(raw);}if(ut){try{var e=encodeURIComponent(ut);if(e!==ut){cs.push(e);}}catch(e){}}var i=0;function step(){if(i>=cs.length){P('COIN2 CLAIM all variants invalid tids='+tids.join(','));return null;}var vi=i++;var text=appId+MC+kps+cs[vi]+rid;return ucInvSign(text).then(function(sg){var body={appId:appId,moduleCode:MC,kps:kps,tids:tids,requestId:rid,salt:SALT,sign:sg,fve:'3.9.118',publishList:[],ext:''};return fetch('https://coral2.uc.cn/uclite/batchDrawReward',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.text();}).then(function(tx){var j=null;try{j=JSON.parse(tx);}catch(e){}P('COIN2 CLAIM v'+(vi+1)+' tids='+tids.join(',')+' -> '+(j?(j.code+' '+j.success+' succ='+JSON.stringify(j.succTids||null)):String(tx).slice(0,160)));if(j&&j.success){return j;}return step();});});}return step();});}\n"
     @"var ucCoin2Run=0;\n"
     @"function ucCoinDomScan(){try{var rows=[],els=document.querySelectorAll('body *');for(var i=0;i<els.length;i++){var el=els[i];if(el.children.length>1){continue;}var tx=(el.innerText||el.textContent||'').trim();if(tx==='去完成'){var p=el.parentElement;for(var k=0;k<4&&p;k++){var pt=(p.innerText||'').replace(/\\s+/g,' ').trim();if(pt.length>8){rows.push(pt.slice(0,60));break;}p=p.parentElement;}}}var uniq=[],seen={};for(var i=0;i<rows.length;i++){if(!seen[rows[i]]){seen[rows[i]]=1;uniq.push(rows[i]);}}P('COIN2 DOM rows n='+uniq.length+' :: '+uniq.slice(0,15).join(' || '));A.c2dom=uniq.slice(0,15);}catch(e){P('COIN2 DOM scan err '+e);}}\n"
-    @"function ucCoin2(){if(window.__qkafCoin===0){P('COIN2 stopped by switch');return;}if(ucCoin2Run>=500){P('COIN2 cap reached stop');return;}var cl=0;try{cl=Number(lsGet('ucaf_c2_cool','0'))||0;}catch(e){}if(Date.now()<cl){P('COIN2 cooling until '+new Date(cl).toTimeString().slice(0,8));setTimeout(function(){try{ucCoin2();}catch(e){}},30000);return;}var lk=0;try{lk=Number(lsGet('ucaf_c2_lock','0'))||0;}catch(e){}if(Date.now()-lk<7000){setTimeout(function(){try{ucCoin2();}catch(e){}},7000);return;}try{lsSet('ucaf_c2_lock',String(Date.now()));}catch(e){}A.coin2Last=Date.now();ucCoin2Run++;var dc=0;try{dc=Number(lsGet('ucaf_c2_cnt_'+todayStr(),'0'))||0;}catch(e){}if(dc>=240){P('COIN2 daily cap 240 reached -> stop');return;}try{lsSet('ucaf_c2_cnt_'+todayStr(),String(dc+1));}catch(e){}return ucCoinUt().then(function(ut){P('COIN2 run#'+ucCoin2Run+' ut='+String(ut||'').length);var r0=uuid();var url='https://coral2.uc.cn/uclite/queryByMultiResource?__t='+Date.now()+'&entry=&evSub=uclite_fuli_index&codes=uc_piggy_limit_time%2Cuc_piggy_task_nest%2Cuc_piggy_high_value&kps='+encodeURIComponent(ucCoinKps())+'&appId=_dft_uclite_piggy&fve=3.9.118&apiVersion=2&requestId='+r0;return fetch(url,{credentials:'include'}).then(function(r){return r.text();}).then(function(tx){var jj=null;try{jj=JSON.parse(tx);}catch(e){P('COIN2 list not-json len='+String(tx).length);return null;}return jj;}).then(function(j){if(!j||!j.success){try{riskCheck('coin','coin/c2list',(j&&j.code)||'',(j&&j.msg)||'');}catch(e8){}P('COIN2 list fail '+(j?j.code:String(j)));return 'again';}var arr=[],seen={};ucCoinTasks(j.data,arr,seen);var vids=[],vskip=0;for(var i=0;i<arr.length;i++){var x=arr[i];if(/video_ad/.test(String(x.event||''))){vskip++;}}var ss=[];for(var i=0;i<arr.length;i++){var x=arr[i];ss.push(x.id+':'+String(x.name||'').slice(0,10)+':s'+x.state+':'+(x.progress||0)+'/'+(x.target||0)+':'+String(x.event||'').slice(0,12));}P('COIN2 tasks n='+arr.length+' vid='+vids.length+' vskip='+vskip+' :: '+ss.join(' | '));A.c2ui={n:arr.length,vid:vids.length,list:ss,ts:Date.now(),todo:0,ok:0,msg:''};var todo=[],claim=[];for(var i=0;i<vids.length;i++){var v=vids[i];var st=Number(v.state);if(st===2||v.needReceive){claim.push(v);}else if(st===0||st===1){var tg=(v.dayTimes&&v.dayTimes.target)||v.target||40;var pg=(v.dayTimes&&v.dayTimes.progress)||v.progress||0;if(pg<tg){todo.push(v);}}}if(claim.length&&Date.now()-(A.c2ClaimT||0)>60000){A.c2ClaimT=Date.now();var tids=claim.map(function(x){return x.id;});P('COIN2 claimList tids='+tids.join(','));return ucCoin2Claim(tids,'',ut).then(function(){return 'again';});}if(claim.length){return 'wait';}if(A.c2ui){A.c2ui.todo=todo.length;A.c2ui.msg='vid='+vids.length+' todo='+todo.length+' claim='+claim.length;}if(!todo.length){P('COIN2 silent: no direct-able tasks (video skipped='+vskip+')');if(A.c2ui){A.c2ui.msg='SILENT vskip='+vskip;}return 'done';}var _dl={};try{var _dd=lsGet('ucaf_c2dead_'+todayStr(),'');if(_dd){_dd.split(',').forEach(function(v){if(v){_dl[v]=1;}});}}catch(e){}var _n0=todo.length;todo=todo.filter(function(x){return !_dl[String(x.id)];});if(todo.length<_n0){P('COIN2 dead filtered '+( _n0-todo.length)+' left='+todo.length);}if(!todo.length){P('COIN2 silent: all tasks dead/empty reward -> stop');if(A.c2ui){A.c2ui.msg='ALL DEAD';}return 'done';}todo.sort(function(x,y){return ((x.dayTimes&&x.dayTimes.progress)||0)-((y.dayTimes&&y.dayTimes.progress)||0);});var t=todo[0];P('COIN2 trigger task id='+t.id+' '+String(t.name||'').slice(0,10)+' prog='+((t.dayTimes&&t.dayTimes.progress)||t.progress||0)+'/'+((t.dayTimes&&t.dayTimes.target)||t.target||0));return ucCoin2Trig(t,'',ut).then(function(){return new Promise(function(res){setTimeout(res,(A.c2Pause||0)?(60000+Math.floor(Math.random()*60000)):(14000+Math.floor(Math.random()*16000)));});}).then(function(){A.c2N=(A.c2N||0)+1;A.c2Pause=(A.c2N%9===0);if(A.c2Pause){P('COIN2 rest break after '+A.c2N+' triggers');}return 'again';});});}).then(function(nx){if(nx==='done'){P('COIN2 finished, stop');try{ucWalletWithdraw();}catch(e){}return;}setTimeout(function(){try{ucCoin2();}catch(e){}},nx==='again'?8000:20000);}).catch(function(e){P('COIN2 err '+String((e&&e.message)||e).slice(0,100));if(ucCoin2Run<500){setTimeout(function(){try{ucCoin2();}catch(e){}},20000);}});}\n"
+    @"function ucCoin2(){if(window.__qkafCoin===0){P('COIN2 stopped by switch');return;}if(ucCoin2Run>=500){P('COIN2 cap reached stop');return;}var cl=0;try{cl=Number(lsGet('ucaf_c2_cool','0'))||0;}catch(e){}if(Date.now()<cl){P('COIN2 cooling until '+new Date(cl).toTimeString().slice(0,8));setTimeout(function(){try{ucCoin2();}catch(e){}},30000);return;}var lk=0;try{lk=Number(lsGet('ucaf_c2_lock','0'))||0;}catch(e){}if(Date.now()-lk<7000){setTimeout(function(){try{ucCoin2();}catch(e){}},7000);return;}try{lsSet('ucaf_c2_lock',String(Date.now()));}catch(e){}A.coin2Last=Date.now();ucCoin2Run++;var dc=0;try{dc=Number(lsGet('ucaf_c2_cnt_'+todayStr(),'0'))||0;}catch(e){}if(dc>=240){P('COIN2 daily cap 240 reached -> stop');return;}try{lsSet('ucaf_c2_cnt_'+todayStr(),String(dc+1));}catch(e){}return ucCoinUt().then(function(ut){P('COIN2 run#'+ucCoin2Run+' ut='+String(ut||'').length);var r0=uuid();var url='https://coral2.uc.cn/uclite/queryByMultiResource?__t='+Date.now()+'&entry=&evSub=uclite_fuli_index&codes=uc_piggy_limit_time%2Cuc_piggy_task_nest%2Cuc_piggy_high_value&kps='+encodeURIComponent(ucCoinKps())+'&appId=_dft_uclite_piggy&fve=3.9.118&apiVersion=2&requestId='+r0;return fetch(url,{credentials:'include'}).then(function(r){return r.text();}).then(function(tx){var jj=null;try{jj=JSON.parse(tx);}catch(e){P('COIN2 list not-json len='+String(tx).length);return null;}return jj;}).then(function(j){if(!j||!j.success){try{riskCheck('coin','coin/c2list',(j&&j.code)||'',(j&&j.msg)||'');}catch(e8){}P('COIN2 list fail '+(j?j.code:String(j)));var _lc=String(j&&j.code||'');if(/NEED_LOGIN/.test(_lc)){A.c2NF=(A.c2NF||0)+1;if(A.c2NF>=3){A.c2NF=0;try{lsSet('ucaf_c2_cool',String(Date.now()+15*60000));}catch(e){}P('COIN2 NEED_LOGIN x3 -> cool 15min');return 'done';}}else{A.c2NF=0;}return 'again';}var arr=[],seen={};ucCoinTasks(j.data,arr,seen);var vids=[],vskip=0;for(var i=0;i<arr.length;i++){var x=arr[i];if(/video_ad/.test(String(x.event||''))){vskip++;}}var ss=[];for(var i=0;i<arr.length;i++){var x=arr[i];ss.push(x.id+':'+String(x.name||'').slice(0,10)+':s'+x.state+':'+(x.progress||0)+'/'+(x.target||0)+':'+String(x.event||'').slice(0,12));}P('COIN2 tasks n='+arr.length+' vid='+vids.length+' vskip='+vskip+' :: '+ss.join(' | '));A.c2ui={n:arr.length,vid:vids.length,list:ss,ts:Date.now(),todo:0,ok:0,msg:''};var todo=[],claim=[];for(var i=0;i<vids.length;i++){var v=vids[i];var st=Number(v.state);if(st===2||v.needReceive){claim.push(v);}else if(st===0||st===1){var tg=(v.dayTimes&&v.dayTimes.target)||v.target||40;var pg=(v.dayTimes&&v.dayTimes.progress)||v.progress||0;if(pg<tg){todo.push(v);}}}if(claim.length&&Date.now()-(A.c2ClaimT||0)>60000){A.c2ClaimT=Date.now();var tids=claim.map(function(x){return x.id;});P('COIN2 claimList tids='+tids.join(','));return ucCoin2Claim(tids,'',ut).then(function(){return 'again';});}if(claim.length){return 'wait';}if(A.c2ui){A.c2ui.todo=todo.length;A.c2ui.msg='vid='+vids.length+' todo='+todo.length+' claim='+claim.length;}if(!todo.length){P('COIN2 silent: no direct-able tasks (video skipped='+vskip+')');if(A.c2ui){A.c2ui.msg='SILENT vskip='+vskip;}return 'done';}var _dl={};try{var _dd=lsGet('ucaf_c2dead_'+todayStr(),'');if(_dd){_dd.split(',').forEach(function(v){if(v){_dl[v]=1;}});}}catch(e){}var _n0=todo.length;todo=todo.filter(function(x){return !_dl[String(x.id)];});if(todo.length<_n0){P('COIN2 dead filtered '+( _n0-todo.length)+' left='+todo.length);}if(!todo.length){P('COIN2 silent: all tasks dead/empty reward -> stop');if(A.c2ui){A.c2ui.msg='ALL DEAD';}return 'done';}todo.sort(function(x,y){return ((x.dayTimes&&x.dayTimes.progress)||0)-((y.dayTimes&&y.dayTimes.progress)||0);});var t=todo[0];P('COIN2 trigger task id='+t.id+' '+String(t.name||'').slice(0,10)+' prog='+((t.dayTimes&&t.dayTimes.progress)||t.progress||0)+'/'+((t.dayTimes&&t.dayTimes.target)||t.target||0));return ucCoin2Trig(t,'',ut).then(function(){return new Promise(function(res){setTimeout(res,(A.c2Pause||0)?(60000+Math.floor(Math.random()*60000)):(14000+Math.floor(Math.random()*16000)));});}).then(function(){A.c2N=(A.c2N||0)+1;A.c2Pause=(A.c2N%9===0);if(A.c2Pause){P('COIN2 rest break after '+A.c2N+' triggers');}return 'again';});});}).then(function(nx){if(nx==='done'){P('COIN2 finished, stop');try{ucWalletWithdraw();}catch(e){}return;}setTimeout(function(){try{ucCoin2();}catch(e){}},nx==='again'?8000:20000);}).catch(function(e){P('COIN2 err '+String((e&&e.message)||e).slice(0,100));if(ucCoin2Run<500){setTimeout(function(){try{ucCoin2();}catch(e){}},20000);}});}\n"
     @"function coinApi(){var r=getWp();if(!r){return null;}try{var t=r(1623);if(t&&typeof t.createTaskApi==='function'){return t.createTaskApi();}}catch(e){P('COIN api err '+String(e).slice(0,60));}return null;}\n"
     @"function coinCash(){try{if(lsGet('ucaf_cv_day','')===todayStr()){return;}lsSet('ucaf_cv_day',todayStr());var r=getWp();if(!r){P('CASH no wp');return;}var reqNo='ucaf-'+Date.now()+'-'+Math.floor(Math.random()*1e6);var run=function(){try{var m=r(261);if(m&&typeof m.LS==='function'){P('CASH convert start reqNo='+reqNo);Promise.resolve(m.LS({reqNo:reqNo})).then(function(x){P('CASH convert OK '+JSON.stringify(x||{}).slice(0,300));},function(e){P('CASH convert ERR '+String((e&&e.message)||JSON.stringify(e||{})).slice(0,200));});}else{P('CASH no LS');}}catch(e){P('CASH err '+String(e).slice(0,120));}};try{if(typeof r.e==='function'){Promise.resolve(r.e(520)).then(run,function(e){P('CASH chunk err '+String(e).slice(0,100));});}else{run();}}catch(e){P('CASH load err '+String(e).slice(0,100));}}catch(e){}} function doCoin(){try{ucHookNet();}catch(e){}try{if(/HtDu_n2ei|a4to5fr49tbb/.test(String(location.href||''))){if(!A.ucwdAt||Date.now()-A.ucwdAt>15000){A.ucwdAt=Date.now();ucWalletWithdraw();}}}catch(e){}\n"
     @"var C=A.coin;\n"
@@ -963,6 +969,26 @@ static NSString *QKInjectJS(void) {
     @"    return true;\n"
     @"  }catch(e){return false;}\n"
     @"}\n"
+    @"function ucAdGeoTry(){try{\n"
+    @"if(!/pglstatp|pangolin|endcard|ad-pattern|vctranscode|qhtmlext/i.test(String(location.href||''))){return false;}\n"
+    @"if(ucAdGeoTry._t&&Date.now()-ucAdGeoTry._t<2500){return false;}\n"
+    @"var w=window.innerWidth||375,h=window.innerHeight||667;\n"
+    @"var pts=[[w-24,28],[w-40,44],[w-56,56],[w-72,66],[w-96,72],[w-34,80],[w-120,60],[w*0.5,h-46],[w*0.5,h-70],[w-30,h*0.5]];\n"
+    @"var clicks=0,dbg=[];\n"
+    @"for(var i=0;i<pts.length;i++){\n"
+    @"  var x=Math.round(pts[i][0]),y=Math.round(pts[i][1]);\n"
+    @"  var el=document.elementFromPoint(x,y);\n"
+    @"  if(!el||el===document.body||el===document.documentElement){continue;}\n"
+    @"  var hint='';try{hint=String(el.className||'')+' '+String(el.id||'')+' '+String(el.innerText||el.textContent||'');}catch(e){}\n"
+    @"  if(i<3){dbg.push(x+','+y+':'+(el.tagName||'')+'.'+String(el.className||'').slice(0,18)+'\"'+String(el.innerText||'').replace(/\\s+/g,'').slice(0,8)+'\"');}\n"
+    @"  if(/skip|close|跳过|关闭|残忍|cancel/i.test(hint)){\n"
+    @"    ucAdHit(el);clicks++;\n"
+    @"    if(!ucAdGeoTry._l||Date.now()-ucAdGeoTry._l>8000){ucAdGeoTry._l=Date.now();P('ADSKIP geo hit '+x+','+y+' '+String(hint).replace(/\\s+/g,' ').slice(0,40));}\n"
+    @"  }\n"
+    @"}\n"
+    @"ucAdGeoTry._t=Date.now();\n"
+    @"if(!ucAdGeoTry._d||Date.now()-ucAdGeoTry._d>20000){ucAdGeoTry._d=Date.now();P('ADSKIP geo probe '+dbg.join(' | '));}\n"
+    @"return clicks>0;}catch(e){return false;}}\n"
     @"function ucAdPageSkip(){try{if(!window.__qkafNavGuard){window.__qkafNavGuard=1;try{window.open=function(){return null;};}catch(e0){}\n"
     @"try{document.addEventListener('click',function(ev){try{var t=ev.target;var a=(t&&t.closest)?t.closest('a'):null;var hh=a?(a.getAttribute('href')||''):'';if(/vctranscode|webreader|qhtmlext/i.test(hh)){ev.preventDefault();ev.stopPropagation();P('ADSKIP navblock '+String(hh).slice(0,40));}}catch(e1){}},true);}catch(e0){}}\n"
     @"var h=String(location.href||'');if(ucAdPageSkip._u!==h){ucAdPageSkip._u=h;ucAdPageSkip._t0=Date.now();}var _onMs=Date.now()-(ucAdPageSkip._t0||Date.now());\n"
@@ -999,7 +1025,7 @@ static NSString *QKInjectJS(void) {
     @"  }\n"
     @"}\n"
     @"var _bt=String(best?best.innerText||best.textContent||'':'').replace(/\\s+/g,'');\n"
-    @"if(_bt==='返回'){ucAdPageSkip._bk=(ucAdPageSkip._bk||0)+1;if(ucAdPageSkip._bk>3){best=null;}}var _isClose=/残忍离开|残忍退出|直接退出|坚持退出|立即退出|确认退出|关闭/.test(_bt);var _cd=/\\d+\\s*[sS秒]|倒计时|还需停留|立即领奖|去体验/.test(bx);if(!_isClose&&_cd&&_onMs<30000){if(!ucAdPageSkip._w||Date.now()-ucAdPageSkip._w>10000){ucAdPageSkip._w=Date.now();P('ADSKIP web wait countdown '+Math.round(_onMs/1000)+'s/'+String(bx.replace(/\\s+/g,' ').match(/\\d+\\s*(s|秒)/)||'?')+' url='+h.slice(0,50));}return false;}if(best){ucAdHit(best);\n"
+    @"if(_bt==='返回'){ucAdPageSkip._bk=(ucAdPageSkip._bk||0)+1;if(ucAdPageSkip._bk>3){best=null;}}var _isClose=/残忍离开|残忍退出|直接退出|坚持退出|立即退出|确认退出|关闭/.test(_bt);var _cd=/\\d+\\s*[sS秒]|倒计时|还需停留|立即领奖|去体验/.test(bx);if(!_isClose&&_cd&&_onMs<4000){if(!ucAdPageSkip._w||Date.now()-ucAdPageSkip._w>10000){ucAdPageSkip._w=Date.now();P('ADSKIP web wait countdown '+Math.round(_onMs/1000)+'s/'+String(bx.replace(/\\s+/g,' ').match(/\\d+\\s*(s|秒)/)||'?')+' url='+h.slice(0,50));}return false;}if(best){ucAdHit(best);\n"
     @"  if(!ucAdPageSkip._t||Date.now()-ucAdPageSkip._t>2000){\n"
     @"    ucAdPageSkip._t=Date.now();\n"
     @"    P('ADSKIP web click \"'+String(best.innerText||best.textContent||'').replace(/\\s+/g,'').slice(0,8)+'\" pri='+bp+' n='+all.length+' url='+h.slice(0,60));\n"
@@ -1020,6 +1046,9 @@ static NSString *QKInjectJS(void) {
     @"  }\n"
     @"  return true;\n"
     @"}\n"
+    @"/* v3.90: 无文字按钮时按几何位置找（穿山甲 skip 常在右上角、可能是纯图/伪元素） */\n"
+    @"var geo=ucAdGeoTry();\n"
+    @"if(geo){return true;}\n"
     @"if(!ucAdPageSkip._nb||Date.now()-ucAdPageSkip._nb>30000){ucAdPageSkip._nb=Date.now();P('ADSKIP web nobtn n='+all.length+' len='+bx.length+' head='+bx.replace(/\\s+/g,' ').slice(0,70)+' url='+h.slice(0,60));}\n"
     @"return false;}catch(e){try{P('ADSKIP web err '+e);}catch(e5){}return false;}}\n"
     @"window.__qkafTick=function(){try{A.tick++;if(window.__qkafEnabled===0){return;}try{if(ucAdPageSkip()){return;}}catch(e){}\n"
@@ -1051,12 +1080,33 @@ static NSString *QKInjectJS(void) {
     return js;
 }
 
+static NSString *QKInjectJS(void);
 static void QKAttach(id obj) {
     if (!obj) return;
     if ([obj isKindOfClass:[WKWebView class]]) {
+        WKWebView *wv = (WKWebView *)obj;
         if (!qkWebViews) qkWebViews = [NSHashTable weakObjectsHashTable];
+        BOOL isNew = ![qkWebViews containsObject:obj];
         [qkWebViews addObject:obj];
-        QKLog([NSString stringWithFormat:@"attach WKWebView %p (%@)", obj, NSStringFromClass([obj class])]);
+        if (isNew) {
+            /* v3.90: 用 UserScript 注入到所有 frame（含跨域 iframe），广告按钮常在外层 iframe 里 */
+            @try {
+                WKUserContentController *ucc = wv.configuration.userContentController;
+                if (ucc) {
+                    BOOL has = NO;
+                    for (WKUserScript *us in ucc.userScripts) { if ([us.source rangeOfString:@"__qkafInstalled"].location != NSNotFound) { has = YES; break; } }
+                    if (!has) {
+                        WKUserScript *us = [[WKUserScript alloc] initWithSource:QKInjectJS()
+                                                                   injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
+                                                                forMainFrameOnly:NO];
+                        [ucc addUserScript:us];
+                        QKLog([NSString stringWithFormat:@"attach WKWebView %p (%@) +userscript(all-frames)", obj, NSStringFromClass([obj class])]);
+                    } else {
+                        QKLog([NSString stringWithFormat:@"attach WKWebView %p (%@)", obj, NSStringFromClass([obj class])]);
+                    }
+                }
+            } @catch (NSException *ex) { QKLog([NSString stringWithFormat:@"attach userscript err %@", ex.name]); }
+        }
     }
 }
 
@@ -1577,7 +1627,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.89 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.90 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
