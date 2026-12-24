@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.84';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.85';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -992,7 +992,18 @@ static NSString *QKInjectJS(void) {
     @"}\n"
     @"if(!ucAdPageSkip._bh||Date.now()-ucAdPageSkip._bh>9000){ucAdPageSkip._bh=Date.now();\n"
     @"if(history.length>1){try{P(\"ADSKIP web history back len=\"+history.length+\" url=\"+h.slice(0,50));history.back();return true;}catch(e6){}}}\n"
-    @"if(!ucAdPageSkip._nb||Date.now()-ucAdPageSkip._nb>12000){ucAdPageSkip._nb=Date.now();P('ADSKIP web nobtn n='+all.length+' len='+bx.length+' head='+bx.replace(/\\s+/g,' ').slice(0,70)+' url='+h.slice(0,60));}\n"
+    @"var _land=/vctranscode|webreader|qhtmlext|novel|book/i.test(h)||/上一章|章节目录|加入书架/.test(bx);\n"
+    @"if(_land&&_onMs>12000){\n"
+    @"  var _back='';\n"
+    @"  try{_back=lsGet('ucaf_farmurl','');}catch(e){}\n"
+    @"  if(!_back){_back='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';}\n"
+    @"  if(!ucAdPageSkip._esc||Date.now()-ucAdPageSkip._esc>8000){ucAdPageSkip._esc=Date.now();\n"
+    @"    P('ADSKIP landing escape -> '+String(_back).slice(0,70));\n"
+    @"    try{location.replace(_back);}catch(e){try{location.href=_back;}catch(e2){}}\n"
+    @"  }\n"
+    @"  return true;\n"
+    @"}\n"
+    @"if(!ucAdPageSkip._nb||Date.now()-ucAdPageSkip._nb>30000){ucAdPageSkip._nb=Date.now();P('ADSKIP web nobtn n='+all.length+' len='+bx.length+' head='+bx.replace(/\\s+/g,' ').slice(0,70)+' url='+h.slice(0,60));}\n"
     @"return false;}catch(e){try{P('ADSKIP web err '+e);}catch(e5){}return false;}}\n"
     @"window.__qkafTick=function(){try{A.tick++;if(window.__qkafEnabled===0){return;}try{if(ucAdPageSkip()){return;}}catch(e){}\n"
     @"if(A.tick%240===0&&!A.busy&&isFarm()){P('HB phase='+A.phase+' tick='+A.tick+' en='+(window.__qkafEnabled===0?'0':'1')+' left='+A.left+' url='+String(location.href||'').slice(0,70));}\n"
@@ -1499,7 +1510,7 @@ __attribute__((constructor)) static void UCAutoFarmInit(void) {
     if ([ud objectForKey:@"qkaf_en_coin"] == nil) qkafCoin = YES;
     else qkafCoin = [ud boolForKey:@"qkaf_en_coin"];
     qkafEnabled = qkafFarm || qkafCoin;
-    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.84 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
+    QKLog([NSString stringWithFormat:@"=== UCAutoFarm v3.85 loaded | farm=%d coin=%d ===", qkafFarm, qkafCoin]);
     qkRelayStart();
     qkSignStart();
 
