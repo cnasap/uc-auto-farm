@@ -15,7 +15,7 @@
 #import "TBWoolTasks_JS.h"
 
 #define TBWT_PRE @"tbwt_"
-#define TBWG_VER @"TBWoolTasks v1.1 (iOS14.4) [CFG桥接修复]"
+#define TBWG_VER @"TBWoolTasks v1.2 (iOS14.4) [CFG修复+watchdog不阻断]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void TBWGAdminJS(NSString *js);
@@ -36,6 +36,8 @@ static void TBWGRegisterWeb(WKWebView *w);
 + (void)applyDrain:(NSDictionary *)d;
 + (NSString *)statusText;
 @end
+
+static BOOL tbwgWdLogged = NO;   /* watchdog 日志只在 0->1 跳变写一次，防止 2s 轮询刷屏 */
 
 @implementation TBWGStore
 
@@ -146,8 +148,12 @@ static void TBWGRegisterWeb(WKWebView *w);
   NSNumber *sq = d[@"serverQuota"];
   if ([sq isKindOfClass:[NSNumber class]]) [self setNum:@"serverQuota" val:[sq integerValue]];
   NSNumber *wd = d[@"watchdog"];
-  if ([wd isKindOfClass:[NSNumber class]] && [wd boolValue]) {
-    [self log:@"WATCHDOG stop: inject paused, use manual trigger to resume"];
+  if ([wd isKindOfClass:[NSNumber class]]) {
+    BOOL on = [wd boolValue];
+    if (on && !tbwgWdLogged) {
+      [self log:@"WATCHDOG idle: no observed net resp (diagnostic only, tick keeps running)"];
+    }
+    tbwgWdLogged = on;
   }
   NSDictionary *ban = d[@"sceneBan"];
   if ([ban isKindOfClass:[NSDictionary class]]) [[self defs] setObject:ban forKey:[self k:@"sceneBan"]];

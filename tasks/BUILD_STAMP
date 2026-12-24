@@ -1,1 +1,1 @@
-CFG桥接修复 2026-12-23 23:58 SetConfig双兼容 + lastAct不重置 + drain降噪 (TBWoolTasks/TBFuqiRedeem v1.1)
+watchdog 不阻断 + 诊断日志 2026-12-24 11:4x (TBWoolTasks v1.2)

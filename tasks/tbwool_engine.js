@@ -49,7 +49,11 @@
   var PUNISH_LOCK = 0;   // L3 后需用户手动解除，不自动恢复
   var SCENE_BAN = {};    // sceneKey -> 到期秒
   var SERVER_QUOTA = -1; // 服务端下发今日剩余额度（canDoTaskTimesLimit / rightsTimesLimit）
-  var WATCHDOG_STOP = 0; // 注入后长时间无有效响应则停摆，不反复注入
+  var WATCHDOG_STOP = 0; // 诊断标记（长时间无有效响应），不再阻断 tick/ACT，自动恢复
+  var lastSkipSig = '';
+  var lastSkipAt = 0;
+  var lastScanSig = '';
+  var lastScanAt = 0;
   var LOG = [];
   var lastAct = 0;
   var lastRespAt = 0;
@@ -146,6 +150,7 @@
   function observe(text, url) {
     if (!text || text.length > 200000) return;
     lastRespAt = now();
+    if (WATCHDOG_STOP) { WATCHDOG_STOP = 0; log('WATCHDOG cleared: resp resumed'); }
     parseQuota(text);
     var obj = null;
     try { obj = JSON.parse(text); } catch (e) {}
@@ -308,30 +313,61 @@
     return out;
   }
   function checkWatchdog() {
-    if (WATCHDOG_STOP) return true;
+    if (WATCHDOG_STOP) return false;
     if (!CFG.enabled || STATS.attempt > 0) return false;
-    /* 注入后 2 分钟起、连续 3 分钟无任何有效响应：停摆，绝不反复注入 */
+    /* 注入后 2 分钟起、连续 3 分钟没观察到有效响应：仅打诊断标记，不再永久停摆。
+       旧版一旦置位 WATCHDOG_STOP=1 就永远 return（只能手动/跨日恢复），
+       实测会造成整天 0 点击 0 领取 —— 观测不到网络响应≠风控，DOM 任务仍应继续。 */
     if (now() - booted > 120000 && lastRespAt && now() - lastRespAt > 180000) {
       WATCHDOG_STOP = 1;
-      log('WATCHDOG stop: no valid response after inject');
-      return true;
+      log('WATCHDOG idle: no observed net resp 180s (diagnostic only, continue DOM tick)');
     }
     return false;
   }
   function runOne() {
     ensureDay();
-    if (!CFG.enabled || PUNISH_LOCK || checkWatchdog()) return;
+    if (!CFG.enabled || PUNISH_LOCK) return;
+    checkWatchdog();
     if (COOL_UNTIL > now()) return;
     if (checkDomRisk()) return;
     var cap = capNow();
     if (STATS.attempt >= cap) { log('DAILY cap reached ' + cap + (SERVER_QUOTA >= 0 ? ' (server quota)' : '')); return; }
-    if (!goodPage()) { STATS.skip++; return; }
+    if (!goodPage()) {
+      STATS.skip++;
+      var href0 = String(location.href || '');
+      var why = location.protocol !== 'https:' ? 'proto'
+              : PAGE_DENY.test(href0) ? 'deny'
+              : (SCENE_BAN[sceneKey()] || 0) > sec() ? 'scene-ban' : 'not-allow';
+      var sig0 = why + '|' + href0.split('?')[0];
+      if (sig0 !== lastSkipSig && now() - lastSkipAt > 15000) {
+        lastSkipAt = now(); lastSkipSig = sig0;
+        log('SKIP page(' + why + ') ' + href0.slice(0, 140));
+      }
+      return;
+    }
     var list = candidates();
+    if (!list.length) {
+      STATS.skip++;
+      var href1 = String(location.href || '').split('?')[0];
+      if (href1 !== lastScanSig && now() - lastScanAt > 15000) {
+        lastScanAt = now(); lastScanSig = href1;
+        log('SCAN empty page ' + href1.slice(0, 140));
+      }
+      return;
+    }
     var picked = null;
     for (var i = 0; i < list.length; i++) {
       if (typeCount(list[i].type) < CFG.typeCap) { picked = list[i]; break; }
     }
-    if (!picked) { STATS.skip++; return; }
+    if (!picked) {
+      STATS.skip++;
+      var href2 = String(location.href || '').split('?')[0];
+      if (('capped|' + href2) !== lastScanSig && now() - lastScanAt > 15000) {
+        lastScanAt = now(); lastScanSig = 'capped|' + href2;
+        log('SCAN all capped page ' + href2.slice(0, 140));
+      }
+      return;
+    }
     if (now() - lastAct < CFG.interval * 1000) return;
     lastAct = now();
     seenToday[picked.key] = 1;
@@ -357,7 +393,7 @@
   function tick() {
     ensureDay();
     if (CFG.enabled && checkDomRisk()) return;
-    if (COOL_UNTIL > now() || PUNISH_LOCK || WATCHDOG_STOP) return;
+    if (COOL_UNTIL > now() || PUNISH_LOCK) return;
     if (now() - booted < 8000) return;
     var jitter = rand(0, 12);
     if (now() - lastAct < (CFG.interval + jitter) * 1000) return;

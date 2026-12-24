@@ -1,6 +1,6 @@
 {
   "name": "TBWoolTasks 保号策略（纯任务，无福气）",
-  "version": "1.1",
+  "version": "1.2",
   "principle": "保号优先：宁可少领/不领，绝不对抗风控；命中即停，不重试不补刷",
   "layers": {
     "L1_shadow_throttle": {
@@ -83,7 +83,7 @@
       "签名重放"
     ],
     "server_quota": "解析 canDoTaskTimesLimit/rightsTimesLimit 动态压低每日上限；返回0即整日冷却",
-    "watchdog": "注入后2分钟起连续3分钟无有效响应则停摆，不反复注入，需手动触发恢复"
+    "watchdog": "注入后2分钟起连续3分钟无观察到的网络响应 -> 仅置诊断标记并记一条日志，不阻断 DOM 任务(tick/ACT 照常)；观察到新响应自动清除"
   },
   "recovery": [
     "L3 静默 24-72h，期间所有脚本与插件对该账号 0 请求",
@@ -96,5 +96,10 @@
     "__tbwtSetConfig 兼容对象/字符串两种传参(修复 CFG err Unexpected identifier \"object\")",
     "lastAct 仅在配置变化时重置, 避免 2s pump 导致 tick 永不执行",
     "drain 对未注入JS的WebView返回空串不再误报"
+  ],
+  "fixes_1224": [
+    "__tbwtSetConfig/observe: 修复 watchdog 永久停摆(v1.1 实测整天0点击0领取); 现仅打诊断标记 idle, 不阻断 tick/ACT, 新响应到达自动清除",
+    "无响应 3 分钟判定改为诊断标记, 日志只写一次(JS+native 0->1 跳变), 去掉 569 行 WATCHDOG stop 刷屏",
+    "新增诊断日志: SKIP page(原因 proto/deny/scene-ban/not-allow) + SCAN empty/capped (带 href), 便于定位 0 领取根因"
   ]
 }
