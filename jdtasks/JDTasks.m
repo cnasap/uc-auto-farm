@@ -22,7 +22,7 @@
 #import "JDTasks_JS.h"
 
 #define JDTS_PRE @"jdts_"
-#define JDTS_VER @"JDTasks v1.2 (iOS14.4) 京东保号任务 [回前台立即触发+30s心跳]"
+#define JDTS_VER @"JDTasks v1.3 (iOS14.4) 京东保号任务 [S109高峰软冷却60m+日限2次]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void JDTSAdminJS(NSString *js);

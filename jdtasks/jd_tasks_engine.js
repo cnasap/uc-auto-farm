@@ -5,6 +5,8 @@
  *   1. 只在 jd.com 页面激活, 用真机 WebView 自带 cookie/h5st 环境
  *   2. 不伪造浏览/点击埋点, 不抢兑/下单/评价/抽奖, 不绕滑块
  *   3. 每项任务每天最多 1 轮; 命中 VH304/TI120/验证码/风控即停 24h
+ *      v1.3: 仅 S109/「人数较多」为签到高峰软限流 -> 60m 短冷却, 当日最多 2 次,
+ *            用尽后转 24h 硬冷却; 其余风控门控完全不变
  *   4. 农场/话费默认关, 只复用当前页面真实捕获到的请求模板, 无模板则 0 请求
  */
 (function () {
@@ -19,8 +21,11 @@
     interval: 8, dailyCap: 2, typeCap: 10
   };
   var LOG = [];
-  var ST = { date: '', attempt: 0, success: 0, fail: 0, risk: 0,
+  var ST = { date: '', attempt: 0, success: 0, fail: 0, risk: 0, softRetry: 0,
              beanSign: 0, beanTasks: 0, farmCollect: 0, farmFert: 0, phoneBill: 0 };
+  var SOFT_RISK_RE = /S109|人数较多/i;   /* v1.3: 签到高峰软限流, 非黑号/封禁 */
+  var SOFT_COOL_MIN = 60;                /* 短冷却 60 分钟 */
+  var SOFT_RETRY_MAX = 2;                /* 当日最多 2 次软重试, 用尽转 24h */
   var COOL_UNTIL = 0, COOL_REASON = '', PUNISH_LOCK = false;
   var lastAct = 0, booted = Date.now(), running = false;
   var lastUiAt = 0;   /* v1.2：30s 低频 UI 心跳，便于判断前台是否真正活跃 */
@@ -47,10 +52,10 @@
   }
   function dayState() {
     var d = today();
-    if (ST.date !== d) {
-      ST.date = d; ST.attempt = 0; ST.success = 0; ST.fail = 0; ST.risk = 0;
-      ST.beanSign = 0; ST.beanTasks = 0; ST.farmCollect = 0; ST.farmFert = 0; ST.phoneBill = 0;
-    }
+      if (ST.date !== d) {
+        ST.date = d; ST.attempt = 0; ST.success = 0; ST.fail = 0; ST.risk = 0; ST.softRetry = 0;
+        ST.beanSign = 0; ST.beanTasks = 0; ST.farmCollect = 0; ST.farmFert = 0; ST.phoneBill = 0;
+      }
     return d;
   }
   function uuid() {
@@ -121,6 +126,17 @@
   function handleRes(j, tag) {
     var s = String(j && (j.errorCode || '')) + ' ' + String(j && (j.errorMessage || '')) +
             ' ' + String(j && (j.error || '')) + ' ' + String(j && (j.echo || ''));
+    /* v1.3: S109/「人数较多」单独走短冷却, 且当日最多 2 次; 用尽按硬风控 24h 停手 */
+    if (SOFT_RISK_RE.test(s)) {
+      if (ST.softRetry >= SOFT_RETRY_MAX) {
+        cool(1440, tag + ' 高峰软限流已用尽(当日' + ST.softRetry + '/' + SOFT_RETRY_MAX + '): ' + s.slice(0, 70));
+        return true;
+      }
+      ST.softRetry++;
+      cool(SOFT_COOL_MIN, tag + ' 高峰限流(软冷却' + SOFT_COOL_MIN + 'm, 当日' +
+           ST.softRetry + '/' + SOFT_RETRY_MAX + '): ' + s.slice(0, 70));
+      return true;
+    }
     if (isRisk(s)) { cool(1440, tag + ' 命中风控: ' + s.slice(0, 70)); return true; }
     return false;
   }
@@ -291,13 +307,14 @@
     var cool = COOL_UNTIL > now() ? Math.ceil((COOL_UNTIL - now()) / 60000) : 0;
     return 'EN=' + CFG.enabled + ' act=' + ST.attempt + '/' + CFG.dailyCap +
       ' ok=' + ST.success + ' fail=' + ST.fail + ' risk=' + ST.risk + ' cool=' + cool + 'm' +
-      ' run=' + (running ? 1 : 0);
+      ' run=' + (running ? 1 : 0) + ' soft=' + ST.softRetry + '/' + SOFT_RETRY_MAX;
   };
   window.__jdtsDrain = function () {
     dayState();
     var out = {
       log: LOG.slice(),
       stats: { date: ST.date, attempt: ST.attempt, success: ST.success, fail: ST.fail, risk: ST.risk,
+               softRetry: ST.softRetry,
                l1: 0, l2: 0, l3: COOL_REASON ? 1 : 0, feedToday: ST.beanSign + ST.beanTasks,
                feedTotal: 0, byType: { beanSign: ST.beanSign, beanTasks: ST.beanTasks,
                farmCollect: ST.farmCollect, farmFert: ST.farmFert, phoneBill: ST.phoneBill },
