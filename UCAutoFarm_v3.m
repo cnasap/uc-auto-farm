@@ -1603,7 +1603,7 @@ static void QKTapView(UIView *v) {
     @try {
         if (v && v.window && v.window.bounds.size.width > 20 && !v.hidden && v.alpha > 0.05) {
             CGRect wr = [v convertRect:v.bounds toView:nil];
-            CGFloat tx = CGRectGetMidX(wr), ty = CGRectGetMidY(wr);
+            CGFloat tx = wr.origin.x + wr.size.width / 2.0, ty = wr.origin.y + wr.size.height / 2.0;
             if (tx > 1 && ty > 1) {
                 QKHidTap(tx, ty);
                 QKLog([NSString stringWithFormat:@"[ADSKIP] hid tap %.0f,%.0f %@", tx, ty, NSStringFromClass([v class])]);
