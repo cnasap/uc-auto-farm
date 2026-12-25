@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.03"
+#define UCAF_VER @"v4.04"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -549,7 +549,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.03';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.04';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1560,7 +1560,7 @@ static BOOL QKAdContextActive(void) {
 static void qkAVSetRate(id self, SEL _cmd, float rate) {
     if (qkOrigAVSetRate) {
         if (qkafEnabled && rate > 0.01f && rate < 8.0f && QKAdContextActive()) {
-            if (([[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3)) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog([NSString stringWithFormat:@"[ADSKIP] AVPlayer setRate %.2f -> 32.0 (cnt=%d)", rate, ++qkAdSkipCnt]); }
+            if (([[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3)) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog([NSString stringWithFormat:@"[ADSKIP] AVPlayer setRate %.2f -> %.2f (cnt=%d)", rate, rate, ++qkAdSkipCnt]); }
             rate = 12.0f;   /* v3.97: 32x -> 12x */
             if (QK_AV_SPEED <= 0) { rate = 1.0f; }   /* v4.03: 默认不加速，加速会被SDK判失败无奖励 */
             qkAdVideoAt = [[NSDate date] timeIntervalSince1970];
@@ -1607,11 +1607,13 @@ static void QKTapView(UIView *v) {
     /* v4.01: 广告页的「跳过 / 残忍离开」只认真实触摸，先投 HID，再走控件事件兜底 */
     @try {
         if (v && v.window && v.window.bounds.size.width > 20 && !v.hidden && v.alpha > 0.05) {
-            CGRect wr = [v convertRect:v.bounds toView:nil];
+            UIWindow *vw = v.window;
+            CGRect wr = [v convertRect:v.bounds toView:vw];
             CGFloat tx = wr.origin.x + wr.size.width / 2.0, ty = wr.origin.y + wr.size.height / 2.0;
-            if (tx > 1 && ty > 1) {
-                QKHidTap(tx, ty);
-                QKLog([NSString stringWithFormat:@"[ADSKIP] hid tap %.0f,%.0f %@", tx, ty, NSStringFromClass([v class])]);
+            CGFloat sx = tx + vw.frame.origin.x, sy = ty + vw.frame.origin.y;
+            if (sx > 1 && sy > 1) {
+                QKHidTap(sx, sy);
+                QKLog([NSString stringWithFormat:@"[ADSKIP] hid tap %.0f,%.0f %@ win=%@ lv=%.0f f=%.0f,%.0f %.0fx%.0f", sx, sy, NSStringFromClass([v class]), NSStringFromClass([vw class]), (double)vw.windowLevel, vw.frame.origin.x, vw.frame.origin.y, vw.frame.size.width, vw.frame.size.height]);
             }
         }
     } @catch (NSException *e) {}
@@ -1854,9 +1856,15 @@ static void QKTrySkipAd(void) {
     if (qkAdOn && (!qkStepStart || qkT2 - qkStepStart > 150)) { qkStepStart = qkT2; qkStepSeq = 0; }
     int qkExited = 0;
     UIView *pick = nil; NSString *pickTxt = nil; int pickKind = 0; /* 1=skip 2=claim 3=exit */
-    if (bestSkip) { pick = bestSkip; pickTxt = bestSkipTxt; pickKind = 1; }
-    else if (bestClaim) { pick = bestClaim; pickTxt = bestClaimTxt; pickKind = 2; }
+    /* v4.04: 阶段机 0=只点一次跳过 1=找继续领取 2=找残忍离开 3=重来 */
+    static int qkStage = 0;
+    static NSTimeInterval qkStageAt = 0;
+    if (!qkAdOn) { qkStage = 0; qkStageAt = 0; }
+    if (qkAdOn && (!qkStageAt || qkT2 - qkStageAt > 25)) { qkStageAt = qkT2; if (qkStage >= 2) qkStage = 0; }
+    if (qkStage == 0 && bestSkip) { pick = bestSkip; pickTxt = bestSkipTxt; pickKind = 1; }
+    else if (qkStage <= 1 && bestClaim) { pick = bestClaim; pickTxt = bestClaimTxt; pickKind = 2; }
     else if (bestClose) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
+    else if (qkStage >= 1 && bestSkip) { pick = bestSkip; pickTxt = bestSkipTxt; pickKind = 1; }
     if (pick && qkT2 - qkStepAt < 3) return;
     if (pick) {
         if (pickKind == 1 && qkAdOnAt > 0 && qkT2 - qkAdOnAt < 6) return;   /* 广告刚出来先让它播 6s */
@@ -1865,7 +1873,10 @@ static void QKTrySkipAd(void) {
         UIView *tp = pick; int up4 = 0;
         while (tp && up4++ < 5 && ![tp isKindOfClass:[UIControl class]]) tp = tp.superview;
         if (!tp || ![tp isKindOfClass:[UIControl class]]) tp = pick;
-        QKLog([NSString stringWithFormat:@"[ADSKIP] step%d %@ %@ -> %@", qkStepSeq, (pickKind == 1 ? @"SKIP" : (pickKind == 2 ? @"CLAIM" : @"EXIT")), pickTxt, NSStringFromClass([tp class])]);
+        QKLog([NSString stringWithFormat:@"[ADSKIP] step%d %@ %@ -> %@ (stage%d)", qkStepSeq, (pickKind == 1 ? @"SKIP" : (pickKind == 2 ? @"CLAIM" : @"EXIT")), pickTxt, NSStringFromClass([tp class]), qkStage]);
+        if (pickKind == 1) { qkStage = 1; qkStageAt = qkT2; }
+        else if (pickKind == 2) { qkStage = 2; qkStageAt = qkT2; }
+        else if (pickKind == 3) { qkStage = 0; qkStageAt = 0; }
         if (qkStepSeq > 14) { qkStepSeq = 0; qkStepStart = 0; QKAdHardClose(); return; }
         QKTapView(tp);
         return;
