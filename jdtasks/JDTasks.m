@@ -479,7 +479,7 @@ static void JDTSRefreshConfig(void);
     sy += 52;
   }
 
-  NSArray *btns = @[@"手动触发一次", @"清除风控冷却", @"清空日志", "收起面板"];
+  NSArray *btns = @[@"手动触发一次", @"清除风控冷却", @"清空日志", @"收起面板"];
   CGFloat bw = (w - 36) / 2;
   for (int i = 0; i < btns.count; i++) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
