@@ -1,0 +1,54 @@
+name: Build UCAutoFarm dylib
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'UCAutoFarm_v3.m'
+      - '.github/workflows/build_uc.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile dylib for iOS arm64
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK=$SDK"
+          clang -dynamiclib \
+            -target arm64-apple-ios12.0 \
+            -isysroot "$SDK" \
+            -fobjc-arc \
+            -fobjc-runtime=ios-12.0 \
+            -fno-objc-msgsend-selector-stubs \
+            -framework Foundation \
+            -framework UIKit \
+            -framework WebKit \
+            -o UCAutoFarm.dylib \
+            UCAutoFarm_v3.m
+          file UCAutoFarm.dylib
+          ls -lh UCAutoFarm.dylib
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UCAutoFarm-dylib
+          path: UCAutoFarm.dylib
+          retention-days: 30
+# bump 153845
+
+# nudge 20261224162540
+
+# nudge 20261224164326
+
+# nudge 20261224165833
+
+# nudge 20261224185825
+
+# nudge 20261224194506
+
+# nudge 20261224212705
