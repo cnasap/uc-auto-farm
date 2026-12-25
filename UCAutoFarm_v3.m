@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.99';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.00';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1094,10 +1094,18 @@ static NSString *QKInjectJS(void) {
     @"try{if(picked[1].scrollIntoView)picked[1].scrollIntoView({block:'center'});}catch(e){}\n"
     @"P('FARMAD click ['+String(picked[0]).slice(0,20)+'] #'+st.c+' @'+Math.round(picked[1].getBoundingClientRect().left)+','+Math.round(picked[1].getBoundingClientRect().top));\n"
     @"try{\n"
-    @"  var pr=picked[1].getBoundingClientRect();\n"
+    @"  /* v4.00: 气泡/进度文字本身不可点，向上找到真正可点的容器（宽>=150 高>=50）再取其中心 */\n"
+    @"  var tgt=picked[1];\n"
+    @"  if(A.fadHasBtn!==1){\n"
+    @"    var up=tgt,dep2=0;\n"
+    @"    while(up&&dep2++<5){var ur=up.getBoundingClientRect();if(ur.width>=150&&ur.height>=45&&ur.height<400){break;}up=up.parentElement;}\n"
+    @"    if(up&&up.getBoundingClientRect().width>=150){tgt=up;}\n"
+    @"  }\n"
+    @"  var pr=tgt.getBoundingClientRect();\n"
     @"  var pcx,pcy;\n"
     @"  if(A.fadHasBtn===1){pcx=Math.round(pr.left+pr.width/2);pcy=Math.round(pr.top+pr.height/2);}\n"
-    @"  else{pcx=Math.round(pr.right-24);pcy=Math.round(pr.top+pr.height/2);}\n"
+    @"  else{pcx=Math.round(pr.left+pr.width/2);pcy=Math.round(pr.top+pr.height*0.62);}\n"
+    @"  P('FARMAD target '+Math.round(pr.left)+','+Math.round(pr.top)+' '+Math.round(pr.width)+'x'+Math.round(pr.height)+' tap '+pcx+','+pcy);\n"
     @"  var pe=document.elementFromPoint(pcx,pcy);\n"
     @"  var pdesc='null';\n"
     @"  if(pe){pdesc=pe.tagName+'.'+String(pe.className||'').slice(0,24)+'\"'+String(pe.innerText||'').replace(/\\s+/g,'').slice(0,10)+'\"'+(String(pe.tagName).toUpperCase()==='IFRAME'?' IFRAME':'')+(String(pe.tagName).toUpperCase()==='CANVAS'?' CANVAS':'');}\n"
@@ -1463,6 +1471,8 @@ static void QKScanForWebViews(void) {
 static IMP qkOrigAVSetRate = NULL;
 static NSTimeInterval qkAdSkipLogAt = 0;
 static int qkAdSkipCnt = 0;
+static NSTimeInterval qkAdVideoAt = 0;
+static BOOL QKAdVideoRecent(void) { return qkAdVideoAt > 0 && ([[NSDate date] timeIntervalSince1970] - qkAdVideoAt) < 90; }
 static BOOL QKClassLooksLikeAd(NSString *cn) {
     if (!cn.length) return NO;
     if ([cn hasPrefix:@"QK"] || [cn hasPrefix:@"UI"] || [cn hasPrefix:@"_UI"] || [cn hasPrefix:@"WK"] || [cn hasPrefix:@"AV"] || [cn hasPrefix:@"Web"] || [cn hasPrefix:@"NS"] || [cn hasPrefix:@"_NS"]) return NO;
@@ -1548,6 +1558,7 @@ static void qkAVSetRate(id self, SEL _cmd, float rate) {
         if (qkafEnabled && rate > 0.01f && rate < 8.0f && QKAdContextActive()) {
             if (([[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3)) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog([NSString stringWithFormat:@"[ADSKIP] AVPlayer setRate %.2f -> 32.0 (cnt=%d)", rate, ++qkAdSkipCnt]); }
             rate = 12.0f;   /* v3.97: 32x -> 12x，避免被广告SDK/风控判为未真实观看 */
+            qkAdVideoAt = [[NSDate date] timeIntervalSince1970];
         }
         ((void (*)(id, SEL, float))qkOrigAVSetRate)(self, _cmd, rate);
     }
@@ -1741,7 +1752,12 @@ static void QKTrySkipAd(void) {
     static NSTimeInterval qkAdHardAt = 0;
     if (qkAdOn) {
         if (!qkAdHardAt) qkAdHardAt = qkNowS;
-        if (qkNowS - qkAdHardAt > 18) { qkAdHardAt = qkNowS; QKAdHardClose(); return; }
+        if (qkNowS - qkAdHardAt > 45) {
+            if (QKAdVideoRecent()) {
+                if (!qkAdSkipLogAt || qkNowS - qkAdSkipLogAt > 10) { qkAdSkipLogAt = qkNowS; QKLog(@"[ADSKIP] video recent -> hold hardclose"); }
+                qkAdHardAt = qkNowS;
+            } else { qkAdHardAt = qkNowS; QKAdHardClose(); return; }
+        }
     } else { qkAdHardAt = 0; }
     NSArray *wins = [UIApplication sharedApplication].windows;
     if (!wins.count) return;
@@ -1897,6 +1913,14 @@ static void QKTrySkipAd(void) {
             }
             NSString *tcn = target ? NSStringFromClass([target class]) : @"";
             if (target && ([tcn containsString:@"Home"] || [tcn containsString:@"Main"] || [tcn containsString:@"TabBar"] || [tcn containsString:@"Left"])) { target = nil; }
+            if (target && QKAdVideoRecent()) {
+                if (qkAdSkipLogAt == 0 || nowT - qkAdSkipLogAt > 10) { qkAdSkipLogAt = nowT; QKLog([NSString stringWithFormat:@"[ADSKIP] video recent -> hold fallback (%@)", tcn]); }
+                target = nil;
+            }
+            if (target && ([tcn containsString:@"WCP"] || [tcn containsString:@"SinglePage"] || [tcn containsString:@"Container"] || [tcn containsString:@"Navigation"])) {
+                if (qkAdSkipLogAt == 0 || nowT - qkAdSkipLogAt > 15) { qkAdSkipLogAt = nowT; QKLog([NSString stringWithFormat:@"[ADSKIP] fallback skip normal container %@", tcn]); }
+                target = nil;
+            }
             if (target) {
                 [target dismissViewControllerAnimated:NO completion:nil];
                 if (target.navigationController && target.navigationController.viewControllers.count > 1) [target.navigationController popViewControllerAnimated:NO];
