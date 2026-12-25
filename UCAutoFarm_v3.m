@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v3.98';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v3.99';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1031,7 +1031,7 @@ static NSString *QKInjectJS(void) {
     @"        var bt=String(bs[k].innerText||bs[k].textContent||'').replace(/\\s+/g,'');\n"
     @"        if(bt==='去完成'||bt==='立即完成'||bt==='去看看'||bt==='去做任务'||bt==='立即做'||bt==='去领取'||bt==='领取'){btn=bs[k];break;}\n"
     @"      }\n"
-    @"      out.push([tx, btn||row, String(row.innerText||'').replace(/\\s+/g,'').slice(0,40), row]);\n"
+    @"      out.push([tx, btn||row, String(row.innerText||'').replace(/\\s+/g,'').slice(0,40), row, btn?1:0]);\n"
     @"      if(out.length>=4){break;}\n"
     @"    }\n"
     @"    return out;\n"
@@ -1069,13 +1069,21 @@ static NSString *QKInjectJS(void) {
     @"var all=candA.concat(candB).map(function(it){return [score(it),it];}).filter(function(x){return x[0]>=0;});\n"
     @"all.sort(function(a,b){return b[0]-a[0];});\n"
     @"if(all.length){picked=all[0][1];}\n"
-    @"/* v3.94 优先：任务抽屉里的视频任务行点「去完成」，气泡二次兜底 */\n"
+    @"/* v3.99 优先：任务抽屉里的视频任务行「去完成」按钮 → 行右侧 → 气泡；每轮换一个，别老砸第一个 */\n"
     @"var rows=farmRowPick();\n"
     @"if(rows.length){\n"
     @"  if(!A.fadRowLog||Date.now()-A.fadRowLog>120000){A.fadRowLog=Date.now();P('FARMAD rows n='+rows.length+' ['+rows.map(function(r){return r[2];}).join(' / ').slice(0,110)+']');}\n"
-    @"  if(!A.fadHtmlLog){A.fadHtmlLog=1;try{P('FARMAD rowHTML '+(rows[0][3].outerHTML||'').replace(/data:image[^\"']{0,200}/g,'IMG').slice(0,600));}catch(e){}}\n"
-    @"  picked=[rows[0][0],rows[0][1]];\n"
-    @"}\n"
+    @"  var withBtn=rows.filter(function(r){return r[4]===1;});\n"
+    @"  var noBtn=rows.filter(function(r){return r[4]!==1;});\n"
+    @"  var orb=withBtn.concat(noBtn);\n"
+    @"  var ri=Number(st.r||0);\n"
+    @"  var rr=orb[ri%orb.length];\n"
+    @"  st.r=(ri+1)%Math.max(1,orb.length);\n"
+    @"  lsSet(ck,JSON.stringify(st));\n"
+    @"  picked=[rr[0],rr[1]];\n"
+    @"  A.fadHasBtn=rr[4]===1;\n"
+    @"  P('FARMAD pick #'+(ri%orb.length)+'/'+orb.length+' hasBtn='+(rr[4]===1)+' ['+String(rr[0]).slice(0,22)+']');\n"
+    @"} else { A.fadHasBtn=0; }\n"
     @"if(!picked){var key='b';if(Number(st[key]||0)<40){st[key]=Number(st[key]||0)+1;lsSet(ck,JSON.stringify(st));if(!A.fadNoBtnLog||Date.now()-A.fadNoBtnLog>60000){A.fadNoBtnLog=Date.now();P('FARMAD nobtn candA='+candA.length+' candB='+candB.length+' sample=['+samples.join('|').slice(0,90)+'] url='+String(location.href||'').slice(0,60));}}return;}\n"
     @"try{ucAdFire(picked[1]);}catch(e){}\n"
     @"try{if(picked[1].click)picked[1].click();}catch(e){}\n"
@@ -1083,14 +1091,20 @@ static NSString *QKInjectJS(void) {
     @"adPaceMark();\n"
     @"lsSet('ucaf_fad_next',String(Date.now()+12000+Math.floor(Math.random()*6000)));\n"
     @"lsSet('ucaf_farmurl',String(FARM_URL));\n"
+    @"try{if(picked[1].scrollIntoView)picked[1].scrollIntoView({block:'center'});}catch(e){}\n"
     @"P('FARMAD click ['+String(picked[0]).slice(0,20)+'] #'+st.c+' @'+Math.round(picked[1].getBoundingClientRect().left)+','+Math.round(picked[1].getBoundingClientRect().top));\n"
     @"try{\n"
-    @"  var pr=picked[1].getBoundingClientRect();var pcx=Math.round(pr.left+pr.width/2),pcy=Math.round(pr.top+pr.height/2);\n"
+    @"  var pr=picked[1].getBoundingClientRect();\n"
+    @"  var pcx,pcy;\n"
+    @"  if(A.fadHasBtn===1){pcx=Math.round(pr.left+pr.width/2);pcy=Math.round(pr.top+pr.height/2);}\n"
+    @"  else{pcx=Math.round(pr.right-24);pcy=Math.round(pr.top+pr.height/2);}\n"
     @"  var pe=document.elementFromPoint(pcx,pcy);\n"
     @"  var pdesc='null';\n"
     @"  if(pe){pdesc=pe.tagName+'.'+String(pe.className||'').slice(0,24)+'\"'+String(pe.innerText||'').replace(/\\s+/g,'').slice(0,10)+'\"'+(String(pe.tagName).toUpperCase()==='IFRAME'?' IFRAME':'')+(String(pe.tagName).toUpperCase()==='CANVAS'?' CANVAS':'');}\n"
     @"  P('FARMAD probe '+pcx+','+pcy+' -> '+pdesc+' | src='+picked[1].tagName+'.'+String(picked[1].className||'').slice(0,24)+' touchCtor='+(typeof Touch));\n"
     @"  A.fadLast={x:pcx,y:pcy,t:Date.now(),n:0};\n"
+    @"  /* v3.99：合成事件对 rax 无效，第一枪直接用原生 HID 点（坐标已换算到窗口坐标） */\n"
+    @"  try{if(ucNativeTap(pcx,pcy)){P('FARMAD native tap '+pcx+','+pcy+' #0 (immediate)');}}catch(e){}\n"
     @"}catch(e){}\n"
     @"setTimeout(function(){try{\n"
     @" if(window.__qkafEnabled===0){return;}\n"
@@ -1371,6 +1385,7 @@ static BOOL QKHidTap(CGFloat x, CGFloat y) {
     return done;
 }
 
+static __weak WKWebView *qkTapWV = nil;
 @interface QKTapBridge : NSObject <WKScriptMessageHandler> @end
 @implementation QKTapBridge
 - (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
@@ -1379,7 +1394,20 @@ static BOOL QKHidTap(CGFloat x, CGFloat y) {
         if ([b isKindOfClass:[NSDictionary class]]) {
             double x = [[b valueForKey:@"x"] doubleValue];
             double y = [[b valueForKey:@"y"] doubleValue];
-            if (x > 0 || y > 0) QKHidTap((CGFloat)x, (CGFloat)y);
+            if (x > 0 || y > 0) {
+                /* v3.99：JS 给的是 webview 内的 CSS 像素，HID 要的是窗口坐标，必须换算 */
+                CGFloat tx = (CGFloat)x, ty = (CGFloat)y;
+                WKWebView *wv = qkTapWV;
+                if (wv) {
+                    CGFloat z = wv.scrollView.zoomScale; if (z <= 0.01) z = 1.0;
+                    CGPoint wp = [wv convertPoint:CGPointMake((CGFloat)x * z, (CGFloat)y * z) toView:nil];
+                    tx = wp.x; ty = wp.y;
+                    QKLog([NSString stringWithFormat:@"[TAP] map js %.0f,%.0f -> win %.0f,%.0f (frame %.0f,%.0f z=%.2f)", x, y, tx, ty, wv.frame.origin.x, wv.frame.origin.y, z]);
+                } else {
+                    QKLog(@"[TAP] no webview ref, use raw coords");
+                }
+                QKHidTap(tx, ty);
+            }
         }
     } @catch (NSException *e) {}
 }
@@ -1394,6 +1422,7 @@ static void QKAttach(id obj) {
         if (!qkWebViews) qkWebViews = [NSHashTable weakObjectsHashTable];
         BOOL isNew = ![qkWebViews containsObject:obj];
         [qkWebViews addObject:obj];
+        qkTapWV = wv;
         if (isNew) {
             /* v3.90: 用 UserScript 注入到所有 frame（含跨域 iframe），广告按钮常在外层 iframe 里 */
             @try {
