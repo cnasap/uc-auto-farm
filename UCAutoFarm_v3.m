@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.02"
+#define UCAF_VER @"v4.03"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -549,7 +549,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.02';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.03';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1473,6 +1473,9 @@ static IMP qkOrigAVSetRate = NULL;
 static NSTimeInterval qkAdSkipLogAt = 0;
 static int qkAdSkipCnt = 0;
 static NSTimeInterval qkAdVideoAt = 0;
+#ifndef QK_AV_SPEED
+#define QK_AV_SPEED 0
+#endif
 static BOOL QKAdVideoRecent(void) { return qkAdVideoAt > 0 && ([[NSDate date] timeIntervalSince1970] - qkAdVideoAt) < 90; }
 static BOOL QKClassLooksLikeAd(NSString *cn) {
     if (!cn.length) return NO;
@@ -1558,7 +1561,8 @@ static void qkAVSetRate(id self, SEL _cmd, float rate) {
     if (qkOrigAVSetRate) {
         if (qkafEnabled && rate > 0.01f && rate < 8.0f && QKAdContextActive()) {
             if (([[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3)) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog([NSString stringWithFormat:@"[ADSKIP] AVPlayer setRate %.2f -> 32.0 (cnt=%d)", rate, ++qkAdSkipCnt]); }
-            rate = 12.0f;   /* v3.97: 32x -> 12x，避免被广告SDK/风控判为未真实观看 */
+            rate = 12.0f;   /* v3.97: 32x -> 12x */
+            if (QK_AV_SPEED <= 0) { rate = 1.0f; }   /* v4.03: 默认不加速，加速会被SDK判失败无奖励 */
             qkAdVideoAt = [[NSDate date] timeIntervalSince1970];
         }
         ((void (*)(id, SEL, float))qkOrigAVSetRate)(self, _cmd, rate);
@@ -1800,6 +1804,7 @@ static void QKTrySkipAd(void) {
     if (!wins.count) return;
     UIView *bestSkip = nil; NSString *bestSkipTxt = nil; UIView *bestSkipWin = nil;
     UIView *bestClose = nil; NSString *bestCloseTxt = nil; UIView *bestCloseWin = nil;
+    UIView *bestClaim = nil; NSString *bestClaimTxt = nil; UIView *bestClaimWin = nil;
     UIView *bestCorner = nil; UIView *bestCornerWin = nil; NSString *bestCornerDesc = nil; CGFloat bestCornerArea = 1e9;
     NSMutableArray *dump = [NSMutableArray array];
     NSMutableArray *winDump = [NSMutableArray array];
@@ -1831,59 +1836,42 @@ static void QKTrySkipAd(void) {
             if (!raw.length) continue;
             NSString *txt = [[[raw stringByReplacingOccurrencesOfString:@" " withString:@""] stringByReplacingOccurrencesOfString:@"\n" withString:@""] stringByReplacingOccurrencesOfString:@"\t" withString:@""];
             if (!txt.length || txt.length > 24) continue;
-            /* v3.95: 广告页跳过按钮常是「27s | 跳过」「去体验15秒｜跳过」，必须包含式匹配 */
+            /* v4.03: 三段式 —— 跳过 -> 继续领取 -> 残忍离开 */
             BOOL isSkip = [txt containsString:@"跳过"] || [txt containsString:@"Skip"] || [txt containsString:@"SKIP"];
-            BOOL isClose = [txt containsString:@"关闭"] || [txt isEqualToString:@"收起"] || [txt isEqualToString:@"×"] || [txt isEqualToString:@"X"] || [txt isEqualToString:@"x"] || [txt isEqualToString:@"领取奖励"] || [txt isEqualToString:@"开心收下"] || [txt containsString:@"直接退出"] || [txt containsString:@"残忍离开"] || [txt containsString:@"残忍退出"] || [txt containsString:@"坚持退出"] || [txt isEqualToString:@"退出"] || [txt isEqualToString:@"确定退出"] || [txt isEqualToString:@"确认退出"] || [txt isEqualToString:@"立即退出"] || [txt isEqualToString:@"确定"] || [txt isEqualToString:@"确认"];
+            BOOL isClaim = [txt containsString:@"继续领取"] || [txt containsString:@"继续观看"] || [txt containsString:@"继续收看"] || [txt containsString:@"继续播放"] || [txt containsString:@"领取奖励"] || [txt containsString:@"开心收下"] || [txt containsString:@"继续"] || [txt containsString:@"知道了"];
+            BOOL isExit = [txt containsString:@"残忍离开"] || [txt containsString:@"残忍退出"] || [txt containsString:@"坚持退出"] || [txt containsString:@"直接退出"] || [txt containsString:@"放弃奖励"] || [txt containsString:@"确认退出"] || [txt containsString:@"立即退出"] || [txt containsString:@"关闭"] || [txt isEqualToString:@"退出"] || [txt isEqualToString:@"收起"] || [txt isEqualToString:@"×"] || [txt isEqualToString:@"X"];
             if (isSkip) { if (!bestSkip) { bestSkip = v; bestSkipTxt = txt; bestSkipWin = kw; } }
-            else if (isClose) { if (!bestClose) { bestClose = v; bestCloseTxt = txt; bestCloseWin = kw; } }
+            else if (isClaim) { if (!bestClaim) { bestClaim = v; bestClaimTxt = txt; bestClaimWin = kw; } }
+            else if (isExit && qkAdOn) { if (!bestClose) { bestClose = v; bestCloseTxt = txt; bestCloseWin = kw; } }
         }
-        if (bestSkip) break;
     }
-    UIView *pick = bestSkip ? bestSkip : bestClose; NSString *pickTxt = bestSkip ? bestSkipTxt : bestCloseTxt;
+    /* v4.03 阶梯：跳过 -> 继续领取 -> 残忍离开，每步间隔 3s，每步都发真实触摸 */
+    static NSTimeInterval qkStepAt = 0;
+    static int qkStepSeq = 0;
+    static NSTimeInterval qkStepStart = 0;
+    NSTimeInterval qkT2 = [[NSDate date] timeIntervalSince1970];
+    if (!qkAdOn) { qkStepSeq = 0; qkStepStart = 0; }
+    if (qkAdOn && (!qkStepStart || qkT2 - qkStepStart > 150)) { qkStepStart = qkT2; qkStepSeq = 0; }
+    int qkExited = 0;
+    UIView *pick = nil; NSString *pickTxt = nil; int pickKind = 0; /* 1=skip 2=claim 3=exit */
+    if (bestSkip) { pick = bestSkip; pickTxt = bestSkipTxt; pickKind = 1; }
+    else if (bestClaim) { pick = bestClaim; pickTxt = bestClaimTxt; pickKind = 2; }
+    else if (bestClose) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
+    if (pick && qkT2 - qkStepAt < 3) return;
     if (pick) {
-        static __weak UIView *qkLastPick = nil;
-        static NSTimeInterval qkFirstSeen = 0;
-        static int qkTapCnt = 0;
-        NSTimeInterval qkT2 = [[NSDate date] timeIntervalSince1970];
-        if (qkLastPick != pick) { qkLastPick = pick; qkFirstSeen = qkT2; qkTapCnt = 0; }
-        if (qkT2 - qkFirstSeen < 33) return;              /* 先让视频播一会儿，别秒跳 */
-        if (qkTapCnt > 0 && qkT2 - qkFirstSeen < 33 + qkTapCnt * 3) return;  /* 点击限速 */
-        qkTapCnt++;
-        if (qkTapCnt == 2) {
-            NSMutableArray *chain = [NSMutableArray array];
-            UIView *c0 = pick;
-            int d0 = 0;
-            while (c0 && d0++ < 10) { [chain addObject:NSStringFromClass([c0 class])]; c0 = c0.superview; }
-            QKLog([NSString stringWithFormat:@"[ADSKIP] skip chain: %@", [chain componentsJoinedByString:@" <- "]]);
-        }
-        if (qkTapCnt >= 2) {
-            UIView *cf = QKFindTextButton(@[@"残忍离开", @"残忍退出", @"坚持退出", @"直接退出", @"确认退出", @"关闭"]);
-            if (cf) {
-                QKLog([NSString stringWithFormat:@"[ADSKIP] confirm tap after skip x%d", qkTapCnt]);
-                QKTapView(cf);
-                qkTapCnt++;
-                if (qkTapCnt > 6) { qkTapCnt = 0; qkFirstSeen = 0; qkLastPick = nil; }
-                return;
-            }
-        }
-        if (qkTapCnt >= 4) {
-            /* 点了 4 次还没关掉：直接把广告 SDK 的容器整层隐藏 */
-            UIView *hold2 = nil; UIView *cur3 = pick;
-            int up3 = 0;
-            while (cur3 && up3++ < 24) {
-                NSString *cn3 = NSStringFromClass([cur3 class]);
-                if (QKClassLooksLikeAd(cn3) && ![cur3 isKindOfClass:[UIWindow class]] && !QKHasWebViewIn(cur3) && cur3.frame.size.width > 120) hold2 = cur3;
-                cur3 = cur3.superview;
-            }
-            if (hold2) {
-                hold2.hidden = YES;
-                QKLog([NSString stringWithFormat:@"[ADSKIP] sdk hide %@ %.0fx%.0f after %d taps", NSStringFromClass([hold2 class]), hold2.frame.size.width, hold2.frame.size.height, qkTapCnt]);
-                qkTapCnt = 0; qkFirstSeen = 0; qkLastPick = nil;
-                return;
-            }
-        }
-        QKTapView(pick);
-        if (!qkAdSkipLogAt || [[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog([NSString stringWithFormat:@"[ADSKIP] tap \"%@\" (%@) %@", pickTxt, NSStringFromClass([pick class]), pick.superview ? NSStringFromClass([pick.superview class]) : @"nil"]); }
+        if (pickKind == 1 && qkAdOnAt > 0 && qkT2 - qkAdOnAt < 6) return;   /* 广告刚出来先让它播 6s */
+        qkStepAt = qkT2;
+        qkStepSeq++;
+        UIView *tp = pick; int up4 = 0;
+        while (tp && up4++ < 5 && ![tp isKindOfClass:[UIControl class]]) tp = tp.superview;
+        if (!tp || ![tp isKindOfClass:[UIControl class]]) tp = pick;
+        QKLog([NSString stringWithFormat:@"[ADSKIP] step%d %@ %@ -> %@", qkStepSeq, (pickKind == 1 ? @"SKIP" : (pickKind == 2 ? @"CLAIM" : @"EXIT")), pickTxt, NSStringFromClass([tp class])]);
+        if (qkStepSeq > 14) { qkStepSeq = 0; qkStepStart = 0; QKAdHardClose(); return; }
+        QKTapView(tp);
+        return;
+    }
+    if (0) {
+        /* v4.03: 旧的多段兜底逻辑已由上面的阶梯取代 */
     } else if (bestCorner) {
         QKTapView(bestCorner);
         if (!qkAdSkipLogAt || [[NSDate date] timeIntervalSince1970] - qkAdSkipLogAt > 3) { qkAdSkipLogAt = [[NSDate date] timeIntervalSince1970]; QKLog([NSString stringWithFormat:@"[ADSKIP] corner tap %@", bestCornerDesc]); }
