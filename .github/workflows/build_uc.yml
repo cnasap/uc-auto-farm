@@ -10,7 +10,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -61,4 +61,5 @@ jobs:
 
 
 
-# nudge 20261225205654
+
+# nudge 20261225210146
