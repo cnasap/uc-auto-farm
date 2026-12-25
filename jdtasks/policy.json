@@ -1,7 +1,7 @@
 {
   "name": "JDTasks",
   "target": "京东 App (api.m.jd.com / jd.com H5)",
-  "version": "1.1",
+  "version": "1.2",
   "minos": "14.4.0",
   "reference_ui": "AntForestPort-v3.3.3-iOS14.dylib (AntForestSettingsPanel 每项独立开关)",
   "principle": "保号优先 / 少风控 / 再任务 / 真机WebView内执行",
@@ -38,6 +38,7 @@
   "fixes": [
     "__jdtsSetConfig 兼容对象/字符串两种传参(修复 CFG err Unexpected identifier \"object\")",
     "lastAct 仅在配置变化时重置, 避免 2s pump 导致 tick 永不执行",
-    "drain 对未注入JS的WebView返回空串不再误报"
+    "drain 对未注入JS的WebView返回空串不再误报",
+    "v1.2: UIApplicationDidBecomeActive 立即 JDTSPumpOnce(NO)，不等 2s 定时器；JS 首轮缓冲 6s->2s；每 30s 打一条 UI 心跳(EN/act/ok/fail/risk/cool/run)。风控/冷却/间隔/dailyCap 门控全部保留"
   ]
 }

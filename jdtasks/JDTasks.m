@@ -22,7 +22,7 @@
 #import "JDTasks_JS.h"
 
 #define JDTS_PRE @"jdts_"
-#define JDTS_VER @"JDTasks v1.1 (iOS14.4) 京东保号任务 [CFG桥接修复]"
+#define JDTS_VER @"JDTasks v1.2 (iOS14.4) 京东保号任务 [回前台立即触发+30s心跳]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void JDTSAdminJS(NSString *js);
@@ -769,6 +769,10 @@ __attribute__((constructor)) static void jdts_init(void) {
       [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
           JDTSRefreshConfig();
+          /* v1.2: 回前台立即推进一次 pump，不等 2s 定时器；JS 侧 tick 仍受
+             interval + 随机抖动 / dailyCap / 冷却 / 风控熔断门控，不放松风控。 */
+          [JDTSStore log:@"ACTIVE -> immediate pump"];
+          JDTSPumpOnce(NO);
         }];
     });
   }

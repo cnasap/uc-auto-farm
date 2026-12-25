@@ -23,6 +23,7 @@
              beanSign: 0, beanTasks: 0, farmCollect: 0, farmFert: 0, phoneBill: 0 };
   var COOL_UNTIL = 0, COOL_REASON = '', PUNISH_LOCK = false;
   var lastAct = 0, booted = Date.now(), running = false;
+  var lastUiAt = 0;   /* v1.2：30s 低频 UI 心跳，便于判断前台是否真正活跃 */
   var captured = [];   /* 页面真实请求模板 (含 h5st), 只记录不篡改 */
 
   function now() { return Date.now(); }
@@ -242,8 +243,13 @@
 
   function tick() {
     dayState();
+    /* v1.2: 30s 低频心跳，只打日志不改任何状态；冷却/熔断时也能看出 act/ok/fail/cool */
+    if (CFG.enabled && now() - lastUiAt >= 30000) {
+      lastUiAt = now();
+      log('UI ' + window.__jdtsUI());
+    }
     if (!CFG.enabled || PUNISH_LOCK || COOL_UNTIL > now()) return;
-    if (now() - booted < 6000) return;
+    if (now() - booted < 2000) return;   /* v1.2: 首轮缓冲 6s -> 2s，前台十秒内即可触发首轮 */
     if (!CFG.beanSign && !CFG.beanTasks && !CFG.farmCollect && !CFG.farmFert && !CFG.phoneBill) return;
     if (ST.attempt >= (CFG.dailyCap || 2)) return;
     if (now() - lastAct < (CFG.interval + rand(0, 6)) * 1000) return;
@@ -284,7 +290,8 @@
     dayState();
     var cool = COOL_UNTIL > now() ? Math.ceil((COOL_UNTIL - now()) / 60000) : 0;
     return 'EN=' + CFG.enabled + ' act=' + ST.attempt + '/' + CFG.dailyCap +
-      ' ok=' + ST.success + ' fail=' + ST.fail + ' risk=' + ST.risk + ' cool=' + cool + 'm';
+      ' ok=' + ST.success + ' fail=' + ST.fail + ' risk=' + ST.risk + ' cool=' + cool + 'm' +
+      ' run=' + (running ? 1 : 0);
   };
   window.__jdtsDrain = function () {
     dayState();
