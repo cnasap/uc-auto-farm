@@ -548,7 +548,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.00';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.01';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1305,7 +1305,7 @@ static NSString *QKInjectJS(void) {
     @"if(geo){return true;}\n"
     @"if(!ucAdPageSkip._nb||Date.now()-ucAdPageSkip._nb>30000){ucAdPageSkip._nb=Date.now();P('ADSKIP web nobtn n='+all.length+' len='+bx.length+' head='+bx.replace(/\\s+/g,' ').slice(0,70)+' url='+h.slice(0,60));}\n"
     @"return false;}catch(e){try{P('ADSKIP web err '+e);}catch(e5){}return false;}}\n"
-    @"window.__qkafTick=function(){try{A.tick++;if(window.__qkafEnabled===0){return;}try{if(ucAdPageSkip()){return;}}catch(e){}\n"
+    @"window.__qkafTick=function(){try{A.tick++;if(window.__qkAdGate===1){var _gd=Date.now()-(window.__qkAdGateAt||0);if(_gd<200000){if(!A.gateLog||Date.now()-A.gateLog>15000){A.gateLog=Date.now();P('ADGATE ad on screen -> pause all actions '+Math.round(_gd/1000)+'s');}return;}}if(window.__qkafEnabled===0){return;}try{if(ucAdPageSkip()){return;}}catch(e){}\n"
     @"if(A.tick%240===0&&!A.busy&&isFarm()){P('HB phase='+A.phase+' tick='+A.tick+' en='+(window.__qkafEnabled===0?'0':'1')+' left='+A.left+' url='+String(location.href||'').slice(0,70));}\n"
     @"if(!isCoin()&&checkBack()){return;}\n"
     @"if(isCoin()&&A.coin&&A.coin.done){try{ucCoinDomStep();}catch(e){}return;}\n"
@@ -1599,6 +1599,17 @@ static void QKFireGestureOn(UIView *v) {
     } @catch (NSException *e) {}
 }
 static void QKTapView(UIView *v) {
+    /* v4.01: 广告页的「跳过 / 残忍离开」只认真实触摸，先投 HID，再走控件事件兜底 */
+    @try {
+        if (v && v.window && v.window.bounds.size.width > 20 && !v.hidden && v.alpha > 0.05) {
+            CGRect wr = [v convertRect:v.bounds toView:nil];
+            CGFloat tx = CGRectGetMidX(wr), ty = CGRectGetMidY(wr);
+            if (tx > 1 && ty > 1) {
+                QKHidTap(tx, ty);
+                QKLog([NSString stringWithFormat:@"[ADSKIP] hid tap %.0f,%.0f %@ "%@"", tx, ty, NSStringFromClass([v class]), QKViewText(v) ? QKViewText(v) : @""]);
+            }
+        }
+    } @catch (NSException *e) {}
     if ([v isKindOfClass:[UIControl class]]) {
         [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
         [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpOutside];
@@ -1615,6 +1626,24 @@ static void QKTapView(UIView *v) {
     @try { if ([v respondsToSelector:@selector(accessibilityActivate)]) { BOOL (*fn)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend; fn(v, @selector(accessibilityActivate)); } } @catch (NSException *e) {}
 }
 
+static UIView *QKFindTextButton(NSArray *want) {
+    if (![NSThread isMainThread]) return nil;
+    for (UIWindow *w in [[UIApplication sharedApplication].windows reverseObjectEnumerator]) {
+        if (!w || w.hidden || w.alpha < 0.05 || w.bounds.size.width < 50) continue;
+        NSMutableArray *st = [NSMutableArray arrayWithObject:w];
+        int g = 0;
+        while (st.count && g++ < 1500) {
+            UIView *v = [st lastObject]; [st removeLastObject];
+            for (UIView *c in v.subviews) [st addObject:c];
+            if (v.hidden || v.alpha < 0.05) continue;
+            NSString *raw = QKViewText(v);
+            if (!raw.length || raw.length > 16) continue;
+            NSString *t = [[raw stringByReplacingOccurrencesOfString:@" " withString:@""] stringByReplacingOccurrencesOfString:@"\n" withString:@""];
+            for (NSString *k in want) { if ([t containsString:k]) return v; }
+        }
+    }
+    return nil;
+}
 static void QKAdHardClose(void) {
     NSArray *wins = [UIApplication sharedApplication].windows;
     NSMutableArray *wd = [NSMutableArray array];
@@ -1748,6 +1777,13 @@ static void QKTrySkipAd(void) {
     BOOL qkAdOn = QKAdContextActive();
     if (qkAdOn) { if (!qkAdOnAt) { qkAdOnAt = qkNowS; QKLog(@"[ADSKIP] ad context on, hold 8s before first tap"); } }
     else { qkAdOnAt = 0; }
+    static BOOL qkGateSet = NO;
+    if (qkAdOn != qkGateSet) {
+        qkGateSet = qkAdOn;
+        WKWebView *gw = qkTapWV;
+        if (gw) { @try { [gw evaluateJavaScript:[NSString stringWithFormat:@"window.__qkAdGate=%d;window.__qkAdGateAt=Date.now();", qkAdOn ? 1 : 0] completionHandler:nil]; } @catch (NSException *e) {} }
+        QKLog([NSString stringWithFormat:@"[ADSKIP] gate -> %d", qkAdOn ? 1 : 0]);
+    }
     if (qkAdOn && qkNowS - qkAdOnAt < 8) return;
     static NSTimeInterval qkAdHardAt = 0;
     if (qkAdOn) {
@@ -1818,6 +1854,16 @@ static void QKTrySkipAd(void) {
             int d0 = 0;
             while (c0 && d0++ < 10) { [chain addObject:NSStringFromClass([c0 class])]; c0 = c0.superview; }
             QKLog([NSString stringWithFormat:@"[ADSKIP] skip chain: %@", [chain componentsJoinedByString:@" <- "]]);
+        }
+        if (qkTapCnt >= 2) {
+            UIView *cf = QKFindTextButton(@[@"残忍离开", @"残忍退出", @"坚持退出", @"直接退出", @"确认退出", @"关闭"]);
+            if (cf) {
+                QKLog(@"[ADSKIP] confirm tap after skip x%d", qkTapCnt);
+                QKTapView(cf);
+                qkTapCnt++;
+                if (qkTapCnt > 6) { qkTapCnt = 0; qkFirstSeen = 0; qkLastPick = nil; }
+                return;
+            }
         }
         if (qkTapCnt >= 4) {
             /* 点了 4 次还没关掉：直接把广告 SDK 的容器整层隐藏 */
