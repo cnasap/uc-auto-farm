@@ -22,7 +22,7 @@
 #import "JDTasks_JS.h"
 
 #define JDTS_PRE @"jdts_"
-#define JDTS_VER @"JDTasks v1.3 (iOS14.4) 京东保号任务 [S109高峰软冷却60m+日限2次]"
+#define JDTS_VER @"JDTasks v1.4 (iOS14.4) 京东保号任务 [主界面任务进度+设置子面板+真实签名模板]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void JDTSAdminJS(NSString *js);
@@ -40,6 +40,7 @@ static void JDTSRegisterWeb(WKWebView *w);
 + (void)log:(NSString *)line;
 + (void)clearLog;
 + (NSDictionary *)config;
++ (void)migrateV14;
 + (void)applyDrain:(NSDictionary *)d;
 + (NSString *)statusText;
 @end
@@ -121,6 +122,21 @@ static void JDTSRegisterWeb(WKWebView *w);
     @"typeCap":     @(10)
   };
 }
+/* v1.4 一次性迁移：清掉 v1.2 遗留的 1440m 硬冷却(S109 高峰不算黑号),
+   否则升级后界面仍显示 1200+ 分钟冷却、且旧 reason 误导判断。 */
++ (void)migrateV14 {
+  if ([self flag:@"v14Migrated" def:NO]) return;
+  [self setFlag:@"v14Migrated" val:YES];
+  NSInteger cool = [self num:@"coolUntil" def:0];
+  NSInteger left = cool - (NSInteger)[[NSDate date] timeIntervalSince1970];
+  if (left > 120 * 60) {
+    [self setNum:@"coolUntil" val:0];
+    [self setFlag:@"punishLock" val:NO];
+    [[self defs] removeObjectForKey:[self k:@"coolReason"]];
+    [[self defs] synchronize];
+    [self log:[NSString stringWithFormat:@"MIGRATE v1.4: 清除旧版残留硬冷却 %ld 分钟(改用 S109 60m 软冷却)", (long)(left / 60)]];
+  }
+}
 + (void)applyDrain:(NSDictionary *)d {
   if (![d isKindOfClass:[NSDictionary class]]) return;
   NSArray *lines = d[@"log"];
@@ -141,6 +157,11 @@ static void JDTSRegisterWeb(WKWebView *w);
     NSString *day = st[@"date"];
     if (day) [[self defs] setObject:day forKey:[self k:@"statsDate"]];
     [[self defs] setObject:st forKey:[self k:@"stats"]];
+    [[self defs] synchronize];
+  }
+  NSArray *rows = d[@"rows"];
+  if ([rows isKindOfClass:[NSArray class]]) {
+    [[self defs] setObject:rows forKey:[self k:@"rows"]];
     [[self defs] synchronize];
   }
   NSNumber *cu = d[@"coolUntil"];
@@ -172,7 +193,7 @@ static void JDTSRegisterWeb(WKWebView *w);
   NSInteger l1 = [st[@"l1"] integerValue];
   NSInteger l2 = [st[@"l2"] integerValue];
   NSInteger l3 = [st[@"l3"] integerValue];
-  NSInteger cap = [self num:@"dailyCap" def:30];
+  NSInteger cap = [self num:@"dailyCap" def:2];
   NSInteger cool = [self num:@"coolUntil" def:0];
   NSInteger left = cool > (NSInteger)[[NSDate date] timeIntervalSince1970]
       ? (cool - (NSInteger)[[NSDate date] timeIntervalSince1970]) / 60 : 0;
@@ -206,6 +227,10 @@ static void JDTSRegisterWeb(WKWebView *w);
 @property (nonatomic, strong) UIView *panelWrap;      // 独立加到 window，非按钮子视图
 @property (nonatomic, strong) UIView *backdrop;       // 展开时全屏透明遮罩，点任意处即关闭
 @property (nonatomic, strong) UIScrollView *panel;
+@property (nonatomic, strong) UIView *mainView;       // v1.4: 主界面(总开关+任务列表+进度)
+@property (nonatomic, strong) UIView *settingsView;   // v1.4: 设置子面板(任务开关+参数+操作)
+@property (nonatomic, strong) UILabel *progressLabel;
+@property (nonatomic, strong) NSMutableArray *taskRows; // v1.4: 每项任务状态标签
 @property (nonatomic, strong) UILabel *detailLabel;
 @property (nonatomic, assign) BOOL expanded;
 @property (nonatomic, assign) CGPoint dragStart;
@@ -311,21 +336,105 @@ static void JDTSRefreshConfig(void);
   self.panel = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 26, w, h - 26)];
   self.panel.backgroundColor = [UIColor clearColor];
 
-  CGFloat y = 12;
-  UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 24)];
-  title.text = [NSString stringWithFormat:@"%@  |  保号优先", JDTS_VER];
-  title.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
-  title.font = [UIFont boldSystemFontOfSize:13];
-  [self.panel addSubview:title]; y += 30;
+  /* v1.4: 主界面(总开关+任务列表+进度) 与 设置子面板(任务开关/参数/操作) 分离 */
+  self.mainView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 300)];
+  [self.panel addSubview:self.mainView];
+  self.settingsView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 300)];
+  self.settingsView.hidden = YES;
+  [self.panel addSubview:self.settingsView];
+  self.taskRows = [NSMutableArray array];
 
-  self.detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 56)];
+  /* ===== 主界面 ===== */
+  CGFloat y = 10;
+  UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 22)];
+  title.text = JDTS_VER;
+  title.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
+  title.font = [UIFont boldSystemFontOfSize:12];
+  [self.mainView addSubview:title]; y += 28;
+
+  UILabel *el = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 28)];
+  el.text = @"总开关(关=全停)";
+  el.textColor = [UIColor whiteColor];
+  el.font = [UIFont boldSystemFontOfSize:13];
+  [self.mainView addSubview:el];
+  UISwitch *master = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, y, 51, 31)];
+  master.on = [JDTSStore flag:@"enabled" def:NO];
+  objc_setAssociatedObject(master, "jdts_key", @"enabled", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [master addTarget:self action:@selector(onSwitch:) forControlEvents:UIControlEventValueChanged];
+  [self.mainView addSubview:master];
+  y += 38;
+
+  self.progressLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 38)];
+  self.progressLabel.textColor = [UIColor colorWithRed:0.72 green:0.94 blue:0.80 alpha:1.0];
+  self.progressLabel.font = [UIFont systemFontOfSize:12];
+  self.progressLabel.numberOfLines = 2;
+  [self.mainView addSubview:self.progressLabel]; y += 44;
+
+  UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(14, y, w - 28, 1)];
+  sep.backgroundColor = [UIColor colorWithRed:0.30 green:0.34 blue:0.38 alpha:1.0];
+  [self.mainView addSubview:sep]; y += 8;
+
+  NSArray *tasks = @[
+    @{@"key": @"beanSign",    @"name": @"京豆每日签到"},
+    @{@"key": @"beanTasks",   @"name": @"京豆任务扫描"},
+    @{@"key": @"farmCollect", @"name": @"农场集肥料"},
+    @{@"key": @"farmFert",    @"name": @"农场施肥"},
+    @{@"key": @"phoneBill",   @"name": @"话费任务"}
+  ];
+  for (NSDictionary *t in tasks) {
+    UILabel *nl = [[UILabel alloc] initWithFrame:CGRectMake(14, y, 140, 28)];
+    nl.text = t[@"name"];
+    nl.textColor = [UIColor whiteColor];
+    nl.font = [UIFont systemFontOfSize:12];
+    [self.mainView addSubview:nl];
+    UILabel *sl = [[UILabel alloc] initWithFrame:CGRectMake(154, y, w - 168, 28)];
+    sl.text = @"○ 未完成";
+    sl.textAlignment = NSTextAlignmentRight;
+    sl.font = [UIFont systemFontOfSize:11];
+    objc_setAssociatedObject(sl, "jdts_key", t[@"key"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self.mainView addSubview:sl];
+    [self.taskRows addObject:sl];
+    y += 32;
+  }
+  y += 4;
+  self.detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 46)];
   self.detailLabel.textColor = [UIColor lightGrayColor];
-  self.detailLabel.font = [UIFont systemFontOfSize:11];
+  self.detailLabel.font = [UIFont systemFontOfSize:10];
   self.detailLabel.numberOfLines = 3;
-  [self.panel addSubview:self.detailLabel]; y += 62;
+  [self.mainView addSubview:self.detailLabel]; y += 52;
+
+  UIButton *gear = [UIButton buttonWithType:UIButtonTypeSystem];
+  gear.frame = CGRectMake(14, y, w - 28, 32);
+  [gear setTitle:@"⚙ 设置（任务开关 / 参数 / 操作）" forState:UIControlStateNormal];
+  [gear setTitleColor:[UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0] forState:UIControlStateNormal];
+  gear.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.10];
+  gear.layer.cornerRadius = 8;
+  gear.tag = 710;
+  [gear addTarget:self action:@selector(onButton:) forControlEvents:UIControlEventTouchUpInside];
+  [self.mainView addSubview:gear];
+  y += 40;
+  self.mainView.frame = CGRectMake(0, 0, w, y + 4);
+
+  /* ===== 设置子面板 ===== */
+  CGFloat sy = 10;
+  UILabel *stitle = [[UILabel alloc] initWithFrame:CGRectMake(14, sy, 170, 24)];
+  stitle.text = @"任务控制与参数（设置）";
+  stitle.textColor = [UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0];
+  stitle.font = [UIFont boldSystemFontOfSize:13];
+  [self.settingsView addSubview:stitle];
+  UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
+  back.frame = CGRectMake(w - 92, sy, 78, 26);
+  [back setTitle:@"← 返回" forState:UIControlStateNormal];
+  [back setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+  back.titleLabel.font = [UIFont systemFontOfSize:12];
+  back.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.10];
+  back.layer.cornerRadius = 6;
+  back.tag = 711;
+  [back addTarget:self action:@selector(onButton:) forControlEvents:UIControlEventTouchUpInside];
+  [self.settingsView addSubview:back];
+  sy += 34;
 
   NSArray *items = @[
-    @{@"key": @"enabled",     @"label": @"总开关(关=全停)"},
     @{@"key": @"beanSign",    @"label": @"京豆每日签到"},
     @{@"key": @"beanTasks",   @"label": @"京豆任务扫描"},
     @{@"key": @"farmCollect", @"label": @"农场集肥料(默认关)"},
@@ -333,82 +442,138 @@ static void JDTSRefreshConfig(void);
     @{@"key": @"phoneBill",   @"label": @"话费任务(默认关)"}
   ];
   for (NSDictionary *it in items) {
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 90, 28)];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, sy, w - 90, 28)];
     l.text = it[@"label"];
     l.textColor = [UIColor whiteColor];
     l.font = [UIFont systemFontOfSize:12];
-    [self.panel addSubview:l];
-    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, y, 51, 31)];
+    [self.settingsView addSubview:l];
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 68, sy, 51, 31)];
     sw.on = [JDTSStore flag:it[@"key"] def:[it[@"key"] isEqualToString:@"beanSign"] || [it[@"key"] isEqualToString:@"beanTasks"]];
-    sw.tag = [it[@"key"] hash] & 0xFFFF;
     objc_setAssociatedObject(sw, "jdts_key", it[@"key"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [sw addTarget:self action:@selector(onSwitch:) forControlEvents:UIControlEventValueChanged];
-    [self.panel addSubview:sw];
-    y += 36;
+    [self.settingsView addSubview:sw];
+    sy += 36;
   }
-  y += 6;
+  sy += 4;
   for (int i = 0; i < 2; i++) {
     BOOL isInterval = (i == 0);
     NSString *key = isInterval ? @"interval" : @"dailyCap";
     NSInteger def = isInterval ? 8 : 2;
     NSInteger lo = isInterval ? 6 : 1;
     NSInteger hi = isInterval ? 60 : 5;
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, y, w - 28, 20)];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, sy, w - 28, 20)];
     l.text = [NSString stringWithFormat:@"%@: %ld（%ld-%ld）",
               isInterval ? @"请求间隔(秒)" : @"每日尝试上限(次)",
               (long)[JDTSStore num:key def:def], (long)lo, (long)hi];
     l.textColor = [UIColor whiteColor];
     l.font = [UIFont systemFontOfSize:11];
     l.tag = 900 + i;
-    [self.panel addSubview:l];
-    UISlider *sl = [[UISlider alloc] initWithFrame:CGRectMake(14, y + 22, w - 28, 24)];
+    [self.settingsView addSubview:l];
+    UISlider *sl = [[UISlider alloc] initWithFrame:CGRectMake(14, sy + 22, w - 28, 24)];
     sl.minimumValue = lo; sl.maximumValue = hi;
     sl.value = [JDTSStore num:key def:def];
     sl.tag = 800 + i;
     objc_setAssociatedObject(sl, "jdts_key", key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [sl addTarget:self action:@selector(onSlider:) forControlEvents:UIControlEventValueChanged];
-    [self.panel addSubview:sl];
-    y += 52;
+    [self.settingsView addSubview:sl];
+    sy += 52;
   }
 
-  NSArray *btns = @[@"手动触发一次", @"清除风控冷却", @"清空日志", @"收起"];
+  NSArray *btns = @[@"手动触发一次", @"清除风控冷却", @"清空日志", "收起面板"];
   CGFloat bw = (w - 36) / 2;
   for (int i = 0; i < btns.count; i++) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    b.frame = CGRectMake(14 + (i % 2) * (bw + 8), y + (i / 2) * 38, bw, 32);
+    b.frame = CGRectMake(14 + (i % 2) * (bw + 8), sy + (i / 2) * 38, bw, 32);
     [b setTitle:btns[i] forState:UIControlStateNormal];
     [b setTitleColor:[UIColor colorWithRed:0.42 green:0.90 blue:0.68 alpha:1.0] forState:UIControlStateNormal];
     b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.10];
     b.layer.cornerRadius = 8;
     b.tag = 700 + i;
     [b addTarget:self action:@selector(onButton:) forControlEvents:UIControlEventTouchUpInside];
-    [self.panel addSubview:b];
+    [self.settingsView addSubview:b];
   }
-  y += 84;
-  self.panel.contentSize = CGSizeMake(w, y + 10);
+  sy += 84;
+  self.settingsView.frame = CGRectMake(0, 0, w, sy + 6);
+  self.panel.contentSize = CGSizeMake(w, self.mainView.frame.size.height + 10);
   [self.panelWrap addSubview:self.panel];
   [self.panelWrap addSubview:handle];
   [host addSubview:self.panelWrap];
   [self positionPanel];
 }
+- (void)showMain:(BOOL)main {
+  self.mainView.hidden = !main;
+  self.settingsView.hidden = main;
+  self.panel.contentSize = CGSizeMake(self.panel.frame.size.width,
+      (main ? self.mainView.frame.size.height : self.settingsView.frame.size.height) + 10);
+  [self.panel setContentOffset:CGPointZero animated:NO];
+  [self refresh];
+}
 - (void)refresh {
   self.statusLabel.text = @"JD";
-  NSDictionary *st = [[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@stats", JDTS_PRE]];
+  NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+  NSDictionary *st = [ud objectForKey:[NSString stringWithFormat:@"%@stats", JDTS_PRE]];
+  NSArray *rows = [ud objectForKey:[NSString stringWithFormat:@"%@rows", JDTS_PRE]];
   NSInteger cool = [JDTSStore num:@"coolUntil" def:0];
-  NSInteger left = cool > (NSInteger)[[NSDate date] timeIntervalSince1970]
-      ? (cool - (NSInteger)[[NSDate date] timeIntervalSince1970]) / 60 : 0;
-  NSString *reason = [[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@coolReason", JDTS_PRE]];
+  NSInteger now = (NSInteger)[[NSDate date] timeIntervalSince1970];
+  NSInteger left = cool > now ? (cool - now) / 60 : 0;
+  NSString *reason = [ud objectForKey:[NSString stringWithFormat:@"%@coolReason", JDTS_PRE]];
+  NSInteger done = [st[@"done"] integerValue];
+  NSInteger pend = [st[@"pending"] integerValue];
+  NSInteger skip = [st[@"skipped"] integerValue];
   NSInteger ok = [st[@"success"] integerValue];
   NSInteger fails = [st[@"fail"] integerValue];
-  NSInteger bans = [[[NSUserDefaults standardUserDefaults] objectForKey:[NSString stringWithFormat:@"%@sceneBan", JDTS_PRE]] count];
-  NSString *base = [NSString stringWithFormat:@"%@\n确认成功 %ld 未确认 %ld 场景黑名单 %ld",
-                    [JDTSStore statusText], (long)ok, (long)fails, (long)bans];
+  self.progressLabel.text = [NSString stringWithFormat:
+      @"已完成 %ld｜未完成 %ld｜跳过 %ld\n执行 %ld 次｜成功 %ld 未确认 %ld｜冷却 %ldm",
+      (long)done, (long)pend, (long)skip, (long)[st[@"attempt"] integerValue],
+      (long)ok, (long)fails, (long)left];
+
+  NSDictionary *byState = [st isKindOfClass:[NSDictionary class]] ? st[@"byState"] : nil;
+  for (UILabel *l in self.taskRows) {
+    NSString *key = objc_getAssociatedObject(l, "jdts_key");
+    NSString *state = byState[key] ?: @"pending";
+    NSString *note = @"";
+    for (NSDictionary *r in rows) {
+      if ([r isKindOfClass:[NSDictionary class]] && [r[@"key"] isEqualToString:key]) {
+        note = r[@"note"] ?: @""; break;
+      }
+    }
+    if ([state isEqualToString:@"done"]) {
+      l.text = note.length ? [@"✓ " stringByAppendingString:note] : @"✓ 已完成";
+      l.textColor = [UIColor colorWithRed:0.40 green:0.90 blue:0.60 alpha:1.0];
+    } else if ([state isEqualToString:@"skip"]) {
+      l.text = note.length ? [@"↷ " stringByAppendingString:note] : @"↷ 跳过";
+      l.textColor = [UIColor lightGrayColor];
+    } else if ([state isEqualToString:@"cool"]) {
+      l.text = @"⛔ 风控冷却";
+      l.textColor = [UIColor colorWithRed:0.95 green:0.48 blue:0.42 alpha:1.0];
+    } else if ([state isEqualToString:@"off"]) {
+      l.text = @"— 未启用";
+      l.textColor = [UIColor colorWithRed:0.55 green:0.58 blue:0.62 alpha:1.0];
+    } else {
+      l.text = @"○ 未完成";
+      l.textColor = [UIColor colorWithRed:0.98 green:0.82 blue:0.42 alpha:1.0];
+    }
+  }
+  NSString *base = [NSString stringWithFormat:@"%@", [JDTSStore statusText]];
   if ([JDTSStore flag:@"punishLock" def:NO]) {
-    self.detailLabel.text = [NSString stringWithFormat:@"账号级功能限制(L3)已锁：%@\n静默24-72h，仅人工确认后解锁，勿硬刷", reason ?: @"PUNISH"];
+    self.detailLabel.text = [NSString stringWithFormat:@"账号级功能限制(L3)已锁：%@\n静默24-72h，仅人工确认后解锁", reason ?: @"PUNISH"];
   } else if (left > 0) {
     self.detailLabel.text = [NSString stringWithFormat:@"风控冷却 %ld 分钟：%@\n%@", (long)left, reason ?: @"安全策略", base];
   } else {
     self.detailLabel.text = base;
+  }
+  /* 两个视图的开关状态同步 */
+  NSArray *hosts = @[self.mainView, self.settingsView];
+  for (UIView *hv in hosts) {
+    for (UIView *v in hv.subviews) {
+      if ([v isKindOfClass:[UISwitch class]]) {
+        NSString *k = objc_getAssociatedObject(v, "jdts_key");
+        if (k) {
+          BOOL d = [k isEqualToString:@"beanSign"] || [k isEqualToString:@"beanTasks"];
+          ((UISwitch *)v).on = [JDTSStore flag:k def:d];
+        }
+      }
+    }
   }
   UIColor *border = [JDTSStore flag:@"enabled" def:NO]
       ? [UIColor colorWithRed:0.30 green:0.85 blue:0.55 alpha:0.9]
@@ -489,7 +654,7 @@ static void JDTSRefreshConfig(void);
   NSString *key = objc_getAssociatedObject(sl, "jdts_key");
   if (!key) return;
   [JDTSStore setNum:key val:(NSInteger)sl.value];
-  for (UIView *v in self.panel.subviews) {
+  for (UIView *v in self.settingsView.subviews) {
     if ([v isKindOfClass:[UILabel class]] && v.tag == 900 + sl.tag - 800) {
       ((UILabel *)v).text = [NSString stringWithFormat:@"%@: %ld",
           [key isEqualToString:@"interval"] ? @"请求间隔(秒)" : @"每日尝试上限(次)", (long)sl.value];
@@ -520,6 +685,10 @@ static void JDTSRefreshConfig(void);
     [JDTSStore clearLog];
   } else if (b.tag == 703) {
     [self closePanel];
+  } else if (b.tag == 710) {
+    [self showMain:NO];   /* 进入设置子面板 */
+  } else if (b.tag == 711) {
+    [self showMain:YES];  /* 返回主界面 */
   }
 }
 @end
@@ -565,6 +734,7 @@ static void JDTSDrainWarn(NSString *why) {
 
 static void JDTSEnsureWindow(void) {
   if (jdtsWindow) return;
+  [JDTSStore migrateV14];
   CGRect b = [UIScreen mainScreen].bounds;
   UIWindowScene *scene = nil;
   if (@available(iOS 13.0, *)) {
