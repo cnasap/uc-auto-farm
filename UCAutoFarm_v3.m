@@ -1606,7 +1606,7 @@ static void QKTapView(UIView *v) {
             CGFloat tx = CGRectGetMidX(wr), ty = CGRectGetMidY(wr);
             if (tx > 1 && ty > 1) {
                 QKHidTap(tx, ty);
-                QKLog([NSString stringWithFormat:@"[ADSKIP] hid tap %.0f,%.0f %@ "%@"", tx, ty, NSStringFromClass([v class]), QKViewText(v) ? QKViewText(v) : @""]);
+                QKLog([NSString stringWithFormat:@"[ADSKIP] hid tap %.0f,%.0f %@", tx, ty, NSStringFromClass([v class])]);
             }
         }
     } @catch (NSException *e) {}
@@ -1858,7 +1858,7 @@ static void QKTrySkipAd(void) {
         if (qkTapCnt >= 2) {
             UIView *cf = QKFindTextButton(@[@"残忍离开", @"残忍退出", @"坚持退出", @"直接退出", @"确认退出", @"关闭"]);
             if (cf) {
-                QKLog(@"[ADSKIP] confirm tap after skip x%d", qkTapCnt);
+                QKLog([NSString stringWithFormat:@"[ADSKIP] confirm tap after skip x%d", qkTapCnt]);
                 QKTapView(cf);
                 qkTapCnt++;
                 if (qkTapCnt > 6) { qkTapCnt = 0; qkFirstSeen = 0; qkLastPick = nil; }
