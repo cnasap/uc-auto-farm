@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.31"
+#define UCAF_VER @"v4.32"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -651,7 +651,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.31';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.32';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -2327,42 +2327,44 @@ static void QKTrySkipAd(void) {
             else if (isExit && qkAdOn) { if (!bestClose) { bestClose = v; bestCloseTxt = txt; bestCloseWin = kw; } }
         }
     }
-    /* v4.03 阶梯：跳过 -> 继续领取 -> 残忍离开，每步间隔 3s，每步都发真实触摸 */
+    /* v4.32 一次广告只走一遍：跳过(1次) -> 继续领取(有则1次) -> 残忍离开(1次)，走完本次广告停手 */
     static NSTimeInterval qkStepAt = 0;
     static int qkStepSeq = 0;
-    static NSTimeInterval qkStepStart = 0;
+    static BOOL qkSkipHit = NO;
+    static BOOL qkAdDone = NO;
+    static NSTimeInterval qkAdSessAt = 0;
     NSTimeInterval qkT2 = [[NSDate date] timeIntervalSince1970];
-    if (!qkAdOn) { qkStepSeq = 0; qkStepStart = 0; }
-    if (qkAdOn && (!qkStepStart || qkT2 - qkStepStart > 150)) { qkStepStart = qkT2; qkStepSeq = 0; }
-    int qkExited = 0;
+    if (!qkAdOn) { qkAdDone = NO; qkSkipHit = NO; qkStepSeq = 0; qkAdSessAt = 0; }
+    if (qkAdOn && !qkAdSessAt) { qkAdSessAt = qkT2; QKLog(@"[ADSKIP] 广告开始，一次流程 跳过->继续领取->残忍离开"); }
+    if (qkAdOn && qkAdSessAt && qkT2 - qkAdSessAt > 120) { qkAdSessAt = qkT2; qkAdDone = NO; qkSkipHit = NO; qkStepSeq = 0; }
     UIView *pick = nil; NSString *pickTxt = nil; int pickKind = 0; /* 1=skip 2=claim 3=exit */
-    /* v4.04: 阶段机 0=只点一次跳过 1=找继续领取 2=找残忍离开 3=重来 */
-    static int qkStage = 0;
-    static NSTimeInterval qkStageAt = 0;
-    if (!qkAdOn) { qkStage = 0; qkStageAt = 0; }
-    if (qkAdOn && (!qkStageAt || qkT2 - qkStageAt > 25)) { qkStageAt = qkT2; if (qkStage >= 2) qkStage = 0; }
-    if (qkStage == 0 && bestClaim) { pick = bestClaim; pickTxt = bestClaimTxt; pickKind = 2; }
-    else if (qkStage == 0 && bestSkip && qkAdOnAt > 0 && qkT2 - qkAdOnAt >= 1.5) { pick = bestSkip; pickTxt = bestSkipTxt; pickKind = 1; }
-    else if (qkStage <= 1 && bestClaim) { pick = bestClaim; pickTxt = bestClaimTxt; pickKind = 2; }
-    else if (qkStage >= 2 && bestClose) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
-    else if (qkStage >= 1 && !bestClaim && bestClose && qkT2 - qkStageAt > 6) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
-    if (pick && qkT2 - qkStepAt < 3) return;
+    if (qkAdOn && qkAdDone) {
+        static NSTimeInterval qkDoneLogAt = 0;
+        if (!qkDoneLogAt || qkT2 - qkDoneLogAt > 10) { qkDoneLogAt = qkT2; QKLog(@"[ADSKIP] 本次广告已走完三步 -> 停手等页面自己收"); }
+        return;
+    }
+    if (qkAdOn && !qkAdDone) {
+        if (!qkSkipHit && bestSkip && qkAdOnAt > 0 && qkT2 - qkAdOnAt >= 1.0) { pick = bestSkip; pickTxt = bestSkipTxt; pickKind = 1; }
+        else if (bestClaim) { pick = bestClaim; pickTxt = bestClaimTxt; pickKind = 2; }
+        else if (qkSkipHit && bestClose) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
+        else if (!qkSkipHit && bestClose && qkAdOnAt > 0 && qkT2 - qkAdOnAt >= 4) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
+    }
+    if (pick && qkT2 - qkStepAt < 2) return;
     if (pick) {
-        if (pickKind == 1 && qkAdOnAt > 0 && qkT2 - qkAdOnAt < 1.5) return;   /* v4.31: 对齐去广告插件，出现跳过就点，但绝不加速视频 */
         qkStepAt = qkT2;
         qkStepSeq++;
         UIView *tp = pick; int up4 = 0;
         while (tp && up4++ < 5 && ![tp isKindOfClass:[UIControl class]]) tp = tp.superview;
         if (!tp || ![tp isKindOfClass:[UIControl class]]) tp = pick;
-        QKLog([NSString stringWithFormat:@"[ADSKIP] step%d %@ %@ -> %@ (stage%d)", qkStepSeq, (pickKind == 1 ? @"SKIP" : (pickKind == 2 ? @"CLAIM" : @"EXIT")), pickTxt, NSStringFromClass([tp class]), qkStage]);
-        if (pickKind == 1) { qkStage = 1; qkStageAt = qkT2; }
-        else if (pickKind == 2) { qkStage = 2; qkStageAt = qkT2; }
-        else if (pickKind == 3) { qkStage = 0; qkStageAt = 0; }
-        if (qkStepSeq > 14) { qkStepSeq = 0; qkStepStart = 0; QKAdHardClose(); return; }
+        QKLog([NSString stringWithFormat:@"[ADSKIP] tap#%d %@ \"%@\" -> %@", qkStepSeq, (pickKind == 1 ? @"跳过" : (pickKind == 2 ? @"继续领取" : @"残忍离开")), pickTxt, NSStringFromClass([tp class])]);
+        if (pickKind == 1) { qkSkipHit = YES; }
+        else if (pickKind == 3) { qkAdDone = YES; QKLog(@"[ADSKIP] 已点残忍离开 -> 本次广告结束，本次停手"); }
+        if (qkStepSeq > 6) { qkAdDone = YES; QKLog(@"[ADSKIP] 步数超限 -> 本次广告停手"); }
         QKTapView(tp);
         return;
     }
-    if (0) {
+    
+if (0) {
         /* v4.03: 旧的多段兜底逻辑已由上面的阶梯取代 */
     } else if (bestCorner) {
         QKTapView(bestCorner);
