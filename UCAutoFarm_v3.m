@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.51"
+#define UCAF_VER @"v4.52"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -306,6 +306,7 @@ static BOOL qkafCoin = YES;
 static int qkafFarmWant = -1;   /* v4.50 page-reported farm switch, -1 unknown */
 static BOOL qkPanelShown = NO;
 static NSString *qkLastPushKey = nil;
+static int qkGotReport = 0;   /* v4.52 本次启动是否已收到业务域真实开关 */
 static BOOL qkSwDirty = NO;   /* v4.50: 只在用户点原生按钮时推开关，启动不再覆盖页面持久化状态 */
 static int qkJsEn = 1;
 static NSString *qkLastPanelText = @"";
@@ -656,7 +657,7 @@ static NSString *QKInjectJS(void) {
     @"var WALLET_URL='https://broccoli.uc.cn/apps/Y3PLALKZ8/routes/farm-wallet?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=S%3Acustom%7CC%3Afull_screen%7COPT%3AIMMERSIVE%401&webCompassApp=true&compass_params=name%3Aucfarmwallet';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.51';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.52';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -2552,7 +2553,7 @@ static int qkAutoOpenN = 0;
    并识别 1688/淘宝的 punish、x5secdata 验证页，5 秒后就往回拉 */
 static void QKAutoFarmOpen(void) {
     if (!qkafEnabled || !qkafFarm) return;
-    if (!qkafFarm) return;   /* v4.51 native persisted farm switch is authoritative */
+    if (!qkafFarm || !qkGotReport) return;   /* v4.52 only when page-confirmed farm switch is on */
     if (qkJsEn == 0) return;   /* 面板里已关闭，不再自动打开 */
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (now - qkAutoOpenAt < 15.0) return;
@@ -2604,10 +2605,10 @@ static void QKPump(void) {
                 NSString *inst = parts.count ? parts[0] : @"0";
                 NSString *curUrl = parts.count > 1 ? parts[1] : @"";
                 if (parts.count > 2) { qkJsEn = [[parts objectAtIndex:2] intValue]; }
-                if (parts.count > 4) { NSString *fs = [parts objectAtIndex:3]; NSString *cs = [parts objectAtIndex:4]; BOOL onFarmHost = ([curUrl rangeOfString:@"broccoli.uc.cn"].location != NSNotFound); if (![fs isEqualToString:@"x"] && onFarmHost) { qkafFarm = [fs intValue]; qkafCoin = [cs intValue]; qkafFarmWant = qkafFarm; qkafEnabled = qkafFarm || qkafCoin; { NSUserDefaults *ud2 = [NSUserDefaults standardUserDefaults]; [ud2 setBool:qkafFarm forKey:@"qkaf_en_farm"]; [ud2 setBool:qkafCoin forKey:@"qkaf_en_coin"]; [ud2 synchronize]; } } }
+                if (parts.count > 4) { NSString *fs = [parts objectAtIndex:3]; NSString *cs = [parts objectAtIndex:4]; BOOL onFarmHost = ([curUrl rangeOfString:@"broccoli.uc.cn"].location != NSNotFound); if (![fs isEqualToString:@"x"] && onFarmHost) { int nf = [fs intValue], nc = [cs intValue]; if (nf != (qkafFarm ? 1 : 0) || nc != (qkafCoin ? 1 : 0)) { QKLog([NSString stringWithFormat:@"SWITCHADOPT 页面为准 farm=%d->%d coin=%d->%d", qkafFarm ? 1 : 0, nf, qkafCoin ? 1 : 0, nc]); } qkafFarm = nf; qkafCoin = nc; qkGotReport = 1; qkafCoin = [cs intValue]; qkafFarmWant = qkafFarm; qkafEnabled = qkafFarm || qkafCoin; { NSUserDefaults *ud2 = [NSUserDefaults standardUserDefaults]; [ud2 setBool:qkafFarm forKey:@"qkaf_en_farm"]; [ud2 setBool:qkafCoin forKey:@"qkaf_en_coin"]; [ud2 synchronize]; } } }
                 if ([curUrl rangeOfString:@"ucfarm/routes/farm"].location != NSNotFound) { qkLastFarmAt = [[NSDate date] timeIntervalSince1970]; qkAutoOpenN = 0; }
                 if (![curUrl hasPrefix:@"http"]) return;
-                { NSString *pk = [NSString stringWithFormat:@"%@|%d|%d", curUrl, qkafFarm ? 1 : 0, qkafCoin ? 1 : 0]; if (qkLastPushKey == nil || ![pk isEqualToString:qkLastPushKey]) { qkLastPushKey = pk; qkSwDirty = NO; [wv evaluateJavaScript:[NSString stringWithFormat:@"try{window.__qkafSetSwitch&&window.__qkafSetSwitch(%d,%d)}catch(e){}", qkafFarm ? 1 : 0, qkafCoin ? 1 : 0] completionHandler:nil]; } }
+                /* v4.52: 只在非业务域(首页等)下发开关；业务域 broccoli 以页面自身持久化值为准，原生不得覆盖 */ if ([curUrl rangeOfString:@"broccoli.uc.cn"].location == NSNotFound && (qkGotReport || !qkafFarm)) { NSString *pk = [NSString stringWithFormat:@"%@|%d|%d", curUrl, qkafFarm ? 1 : 0, qkafCoin ? 1 : 0]; if (qkLastPushKey == nil || ![pk isEqualToString:qkLastPushKey]) { qkLastPushKey = pk; [wv evaluateJavaScript:[NSString stringWithFormat:@"try{window.__qkafSetSwitch&&window.__qkafSetSwitch(%d,%d)}catch(e){}", qkafFarm ? 1 : 0, qkafCoin ? 1 : 0] completionHandler:nil]; } }
                 if (!qkafEnabled) {
                     if ([inst isEqualToString:@"1"]) [wv evaluateJavaScript:@"try{window.__qkafLog&&(window.__qkafLog=[])}catch(e){}" completionHandler:nil];
                     return;
