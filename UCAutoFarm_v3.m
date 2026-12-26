@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.23"
+#define UCAF_VER @"v4.24"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -651,7 +651,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.23';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.24';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -967,7 +967,7 @@ static NSString *QKInjectJS(void) {
     @" var f=(st.fertGain||0)+(A.farmGain||0),w=(st.water||0)+(A.waterOk||0),c=(st.comp||0)+(A.compOk||0);\n"
     @" return '肥料 +'+f+'  任务 '+c+'  施肥 '+w;}\n"
     @"var QDR={on:0,sx:0,sy:0,ox:0,oy:0,x:0,y:0};\n"
-    @"function quiDragStart(e){try{var el=document.getElementById('qkui');if(!el){return;}var t=e.touches?e.touches[0]:e;var r=el.getBoundingClientRect();QDR.on=1;QDR.sx=t.clientX;QDR.sy=t.clientY;QDR.ox=r.left;QDR.oy=r.top;QDR.x=r.left;QDR.y=r.top;if(e.cancelable){e.preventDefault();}}catch(e2){}}\n"
+    @"function quiDragStart(e){try{var tg=e.target||null;if(tg&&tg.id==='qkuiX'){return;}if(tg&&tg.closest){var nx=tg.closest('#qkuiX');if(nx){return;}}var el=document.getElementById('qkui');if(!el){return;}var t=e.touches?e.touches[0]:e;var r=el.getBoundingClientRect();QDR.on=1;QDR.sx=t.clientX;QDR.sy=t.clientY;QDR.ox=r.left;QDR.oy=r.top;QDR.x=r.left;QDR.y=r.top;if(e.cancelable){e.preventDefault();}}catch(e2){}}\n"
     @"function quiDragMove(e){if(!QDR.on){return;}try{var el=document.getElementById('qkui');if(!el){return;}var t=e.touches?e.touches[0]:e;var x=QDR.ox+(t.clientX-QDR.sx),y=QDR.oy+(t.clientY-QDR.sy);var W=window.innerWidth||375,H=window.innerHeight||667;x=Math.max(0,Math.min(x,W-70));y=Math.max(0,Math.min(y,H-80));el.style.left=x+'px';el.style.top=y+'px';el.style.bottom='auto';QDR.x=x;QDR.y=y;if(e.cancelable){e.preventDefault();}}catch(e2){}}\n"
     @"function quiDragEnd(e){if(!QDR.on){return;}QDR.on=0;try{lsSet('ucaf_ui_pos',JSON.stringify({x:Math.round(QDR.x),y:Math.round(QDR.y)}));}catch(e2){}}\n"
     @"function quiCur(){try{var t=A.todo&&A.todo[A.tCur];return (A.phase==='complete'&&t)?t:null;}catch(e){return null;}}\n"
@@ -1025,7 +1025,7 @@ static NSString *QKInjectJS(void) {
     @" var h='';\n"
     @" h+='<div id=\"qkuihead\" style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;touch-action:none;cursor:move\">';\n"
     @" h+='<b style=\"font-size:13px;color:#fff\">UC极速版·农场 '+VER+'</b>';\n"
-    @" h+='<span onclick=\"__qkQuiHide()\" style=\"display:inline-flex;align-items:center;justify-content:center;width:40px;height:34px;margin:-8px -8px -8px 0;border-radius:9px;background:#333;color:#ddd;font-size:22px;line-height:1;cursor:pointer\">×</span></div>';\n"
+    @" h+='<span id=\"qkuiX\" ontouchstart=\"event.stopPropagation();\" ontouchend=\"event.stopPropagation();__qkQuiHide();\" onclick=\"__qkQuiHide()\" onpointerdown=\"event.stopPropagation()\" style=\"display:inline-flex;align-items:center;justify-content:center;width:44px;height:36px;margin:-9px -9px -9px 0;border-radius:10px;background:#3a3a3a;color:#fff;font-size:24px;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent\">×</span></div>';\n"
     @" h+='<div style=\"display:flex;gap:6px;margin-bottom:8px\">';\n"
     @" h+='<span onclick=\"__qkQuiTab(0)\" style=\"flex:1;text-align:center;padding:4px;border-radius:7px;cursor:pointer;background:'+(QUI.tab===0?'#2b6cf6':'#2c2c2c')+'\">状态</span>';\n"
     @" h+='<span onclick=\"__qkQuiTab(1)\" style=\"flex:1;text-align:center;padding:4px;border-radius:7px;cursor:pointer;background:'+(QUI.tab===1?'#2b6cf6':'#2c2c2c')+'\">设置</span></div>';\n"
