@@ -28,7 +28,7 @@ var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';
 var WALLET_URL='https://broccoli.uc.cn/apps/Y3PLALKZ8/routes/farm-wallet?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=S%3Acustom%7CC%3Afull_screen%7COPT%3AIMMERSIVE%401&webCompassApp=true&compass_params=name%3Aucfarmwallet';
 var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';
 var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';
-var VER='v4.53';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};
+var VER='v4.54';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};
 A.adCnt={};A.adProg={};
 A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};
 A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;
@@ -835,9 +835,12 @@ function ucCoinDomClaim(){try{
  var bl={};try{bl=JSON.parse(lsGet('ucaf_cdcbl_'+day,'{}')||'{}');}catch(e){bl={};}
  var els=document.querySelectorAll('div,span,button,a,p');var best=null,bestName='';
  for(var i=0;i<els.length&&i<3000;i++){
-  var e=els[i];if(e.children&&e.children.length>1){continue;}
+  var e=els[i];if(e.children&&e.children.length>3){continue;}
   var tx=String(e.innerText||e.textContent||'').replace(/\s+/g,'');
-  if(!/^(领取|立即领取|去领取|领取奖励|待领取)$/.test(tx)){continue;}
+  if(tx.length>14){continue;}
+  if(!/领取/.test(tx)){continue;}
+  if(/已领取|明日|已领完/.test(tx)){continue;}
+  if(!/^(领取|立即领取|去领取|领取奖励|待领取|领取\+?\d*|\+?\d*元宝|立即领取\+?\d*)/.test(tx)){continue;}
   var row=e,dep=0,ok=0,name='';
   while(row&&dep++<6){
    var rt=String(row.innerText||'').replace(/\s+/g,'');
@@ -851,7 +854,22 @@ function ucCoinDomClaim(){try{
   if(nm&&bl[nm]){continue;}
   best=e;bestName=nm||name.slice(0,16);break;
  }
- if(!best){if(!A.cdcNone){A.cdcNone=1;P('COINDC 没有可点的领取按钮');}return false;}
+ if(!best){
+  var day0=todayStr();
+  if(lsGet('ucaf_cdcinv_'+day0,'')!=='1'){
+    lsSet('ucaf_cdcinv_'+day0,'1');
+    var inv=[],seen={},els2=document.querySelectorAll('div,span,button,a,p');
+    for(var z=0;z<els2.length&&z<3000&&inv.length<10;z++){
+      var e2=els2[z];if(e2.children&&e2.children.length>2){continue;}
+      var t3=String(e2.innerText||e2.textContent||'').replace(/\s+/g,'');
+      if(!t3||t3.length>10||seen[t3]){continue;}
+      if(!/领取|领取奖励|领取\d|\d+元宝|去完成|已完成/.test(t3)){continue;}
+      seen[t3]=1;inv.push(t3);
+    }
+    P('COINDC 按钮清单: '+(inv.join(' | ')||'(空)'));
+  }
+  if(!A.cdcNone){A.cdcNone=1;P('COINDC 没有可点的领取按钮');}
+  return false;}
  A.cdcNone=0;
  try{if(best.scrollIntoView){best.scrollIntoView({block:'center'});}}catch(x){}
  try{best.click();}catch(x){}
@@ -864,7 +882,7 @@ function ucCoinDomClaim(){try{
    if(!isCoin()){return;}
    var rows=document.querySelectorAll('div,span,p');
    var still=0;
-   for(var i=0;i<rows.length&&i<3000;i++){var t2=String(rows[i].innerText||'').replace(/\s+/g,'');if(t2&&t2.indexOf(_nm)>=0&&/领取/.test(t2)){still=1;break;}}
+   for(var i=0;i<rows.length&&i<3000;i++){var t2=String(rows[i].innerText||'').replace(/\s+/g,'');if(t2&&t2.indexOf(_nm)>=0&&/领取/.test(t2)&&!/已领取/.test(t2)){still=1;break;}}
    if(!still){P('COINDC ok 已领取 ['+_nm+']');}
    else{var b2={};try{b2=JSON.parse(lsGet('ucaf_cdcbl_'+day,'{}')||'{}');}catch(e){b2={};}
      b2[_nm]=(b2[_nm]||0)+1;lsSet('ucaf_cdcbl_'+day,JSON.stringify(b2));
