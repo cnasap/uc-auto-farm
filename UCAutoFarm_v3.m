@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.32"
+#define UCAF_VER @"v4.33"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -651,7 +651,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.32';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.33';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1278,7 +1278,7 @@ static NSString *QKInjectJS(void) {
     @"if(res.ok){A.cCur++;var pz='';var pl=[];try{pl=(j&&j.data&&j.data.prizes)||[];for(var pi=0;pi<pl.length;pi++){var ri=pl[pi]&&pl[pi].rewardItem;if(ri&&ri.amount){A.farmGain=(A.farmGain||0)+ri.amount;if(ri.mark==='point'||/肥料|fert/i.test(String(ri.name||''))){gotAdd('f',ri.amount);}}}pz=JSON.stringify(pl).slice(0,140);}catch(e){}if(pl.length){A.claimOk++;A.claimed=A.claimed||{};A.claimed[t.id]=1;P('AWARD ok id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes='+pz);}else{A.claimEmpty=(A.claimEmpty||0)+1;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award empty'});P('AWARD empty id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes=[] -> skip');}}\n"
     @"else if(res.code.indexOf('SIGN')>=0&&A.signVar<3){A.signVar++;lsSet('ucaf_utvar',String(A.signVar));P('SIGN_INVALID(award) -> switch ut variant '+A.signVar);}\n"
     @"else{try{riskCheck('farm','farm/award:'+t.id,res.code,(res.j&&res.j.msg)||'');}catch(e8){}A.claimFail++;A.cCur++;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award '+res.code});P('AWARD fail id='+t.id+' '+String(t.name||'').slice(0,14)+' code='+res.code+' '+short(res.raw));}});}\n"
-    @"function doVidFarm(){if(1){if(!A.silentLog){A.silentLog=1;P('SILENT mode: 不再点广告，视频任务走接口直调');}nextPhase('done');return;}try{\n"
+    @"function doVidFarm(){if(1){try{var _vt=[];var _l=(A.allTasks||[]);for(var _i=0;_i<_l.length;_i++){var _t=_l[_i];if((_t.state===0||_t.state==='0')&&/video|ad_|reward|incent|native/i.test(String(_t.event||''))){_vt.push(String(_t.name||'').slice(0,10));}}if(_vt.length){P('VIDEO 广告/视频任务还剩 '+_vt.length+' 个（手点任务行，插件自动 跳过/继续领取/残忍离开）: '+_vt.slice(0,6).join('/'));}}catch(e){}if(!A.silentLog){A.silentLog=1;P('SILENT mode: 不再点广告，视频任务走接口直调');}nextPhase('done');return;}try{\n"
     @"  /* v3.96 农场看视频/看广告任务专用阶段：反复点任务行或「看广告领奖」气泡，最多 14 次 */\n"
     @"  if(window.__qkafEnabled===0){return;}\n"
     @"  if(window.__qkafFarm===0){P('VIDFARM skip: farm switch off');nextPhase('drawgift');return;}\n"
@@ -2324,32 +2324,33 @@ static void QKTrySkipAd(void) {
             BOOL isExit = [txt containsString:@"残忍离开"] || [txt containsString:@"残忍退出"] || [txt containsString:@"坚持退出"] || [txt containsString:@"直接退出"] || [txt containsString:@"放弃奖励"] || [txt containsString:@"确认退出"] || [txt containsString:@"立即退出"] || [txt containsString:@"关闭"] || [txt isEqualToString:@"退出"] || [txt isEqualToString:@"收起"] || [txt isEqualToString:@"×"] || [txt isEqualToString:@"X"];
             if (isSkip) { if (!bestSkip) { bestSkip = v; bestSkipTxt = txt; bestSkipWin = kw; } }
             else if (isClaim) { if (!bestClaim) { bestClaim = v; bestClaimTxt = txt; bestClaimWin = kw; } }
-            else if (isExit && qkAdOn) { if (!bestClose) { bestClose = v; bestCloseTxt = txt; bestCloseWin = kw; } }
+            else if (isExit && (qkAdOn || QKAdVideoRecent())) { if (!bestClose) { bestClose = v; bestCloseTxt = txt; bestCloseWin = kw; } }
         }
     }
-    /* v4.32 一次广告只走一遍：跳过(1次) -> 继续领取(有则1次) -> 残忍离开(1次)，走完本次广告停手 */
+    /* v4.33 一次广告只走一遍：跳过 -> 继续领取 -> 残忍离开；广告窗关了奖励弹窗仍继续处理 */
     static NSTimeInterval qkStepAt = 0;
     static int qkStepSeq = 0;
     static BOOL qkSkipHit = NO;
     static BOOL qkAdDone = NO;
     static NSTimeInterval qkAdSessAt = 0;
     NSTimeInterval qkT2 = [[NSDate date] timeIntervalSince1970];
-    if (!qkAdOn) { qkAdDone = NO; qkSkipHit = NO; qkStepSeq = 0; qkAdSessAt = 0; }
-    if (qkAdOn && !qkAdSessAt) { qkAdSessAt = qkT2; QKLog(@"[ADSKIP] 广告开始，一次流程 跳过->继续领取->残忍离开"); }
-    if (qkAdOn && qkAdSessAt && qkT2 - qkAdSessAt > 120) { qkAdSessAt = qkT2; qkAdDone = NO; qkSkipHit = NO; qkStepSeq = 0; }
+    BOOL qkSess = qkAdOn || QKAdVideoRecent();
+    if (!qkSess) { qkAdDone = NO; qkSkipHit = NO; qkStepSeq = 0; qkAdSessAt = 0; }
+    if (qkSess && !qkAdSessAt) { qkAdSessAt = qkT2; QKLog(@"[ADSKIP] 广告开始 跳过->继续领取->残忍离开"); }
+    if (qkSess && qkAdSessAt && qkT2 - qkAdSessAt > 180) { qkAdSessAt = qkT2; qkAdDone = NO; qkSkipHit = NO; qkStepSeq = 0; }
     UIView *pick = nil; NSString *pickTxt = nil; int pickKind = 0; /* 1=skip 2=claim 3=exit */
-    if (qkAdOn && qkAdDone) {
+    if (qkSess && qkAdDone) {
         static NSTimeInterval qkDoneLogAt = 0;
-        if (!qkDoneLogAt || qkT2 - qkDoneLogAt > 10) { qkDoneLogAt = qkT2; QKLog(@"[ADSKIP] 本次广告已走完三步 -> 停手等页面自己收"); }
+        if (!qkDoneLogAt || qkT2 - qkDoneLogAt > 10) { qkDoneLogAt = qkT2; QKLog(@"[ADSKIP] 本次已点完三步 -> 停手"); }
         return;
     }
-    if (qkAdOn && !qkAdDone) {
+    if (qkSess && !qkAdDone) {
         if (!qkSkipHit && bestSkip && qkAdOnAt > 0 && qkT2 - qkAdOnAt >= 1.0) { pick = bestSkip; pickTxt = bestSkipTxt; pickKind = 1; }
         else if (bestClaim) { pick = bestClaim; pickTxt = bestClaimTxt; pickKind = 2; }
-        else if (qkSkipHit && bestClose) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
+        else if (qkSkipHit && bestClose && qkT2 - qkStepAt >= 1.5) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
         else if (!qkSkipHit && bestClose && qkAdOnAt > 0 && qkT2 - qkAdOnAt >= 4) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
     }
-    if (pick && qkT2 - qkStepAt < 2) return;
+    if (pick && qkT2 - qkStepAt < 1.5) return;
     if (pick) {
         qkStepAt = qkT2;
         qkStepSeq++;
@@ -2358,7 +2359,7 @@ static void QKTrySkipAd(void) {
         if (!tp || ![tp isKindOfClass:[UIControl class]]) tp = pick;
         QKLog([NSString stringWithFormat:@"[ADSKIP] tap#%d %@ \"%@\" -> %@", qkStepSeq, (pickKind == 1 ? @"跳过" : (pickKind == 2 ? @"继续领取" : @"残忍离开")), pickTxt, NSStringFromClass([tp class])]);
         if (pickKind == 1) { qkSkipHit = YES; }
-        else if (pickKind == 3) { qkAdDone = YES; QKLog(@"[ADSKIP] 已点残忍离开 -> 本次广告结束，本次停手"); }
+        else if (pickKind == 3) { qkAdDone = YES; QKLog(@"[ADSKIP] 已点残忍离开 -> 本次广告结束"); }
         if (qkStepSeq > 6) { qkAdDone = YES; QKLog(@"[ADSKIP] 步数超限 -> 本次广告停手"); }
         QKTapView(tp);
         return;
