@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.39"
+#define UCAF_VER @"v4.40"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -649,9 +649,10 @@ static NSString *QKInjectJS(void) {
     @"var APP='uc_baba_farm_task';\n"
     @"var HOST='https://farm.uc.cn';\n"
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
+    @"var WALLET_URL='https://broccoli.uc.cn/apps/Y3PLALKZ8/routes/farm-wallet?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=S%3Acustom%7CC%3Afull_screen%7COPT%3AIMMERSIVE%401&webCompassApp=true&compass_params=name%3Aucfarmwallet';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.39';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.40';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -918,7 +919,10 @@ static NSString *QKInjectJS(void) {
     @"setTimeout(function(){step('confirm');},2300);setTimeout(function(){step('confirm2');},5000);\n"
     @"setTimeout(function(){var ok=ucWdOk();var pv=String(document.body.innerText||'').replace(/\\s+/g,' ').slice(0,200);P('UCWD result ok='+ok+' text='+pv);if(ok){try{lsSet('ucaf_ucwd_'+d,'1');}catch(e){}}A.ucwdBusy=0;},9000);\n"
     @"}catch(e){P('UCWD err '+String(e).slice(0,80));}}\n"
-    @"function ucFarmWithdraw(){try{if(!wdOn('farm')){return;}if(window.__qkafFarm===0){return;}if(riskCoolLeft('farm')>0){return;}var d=todayStr();if(lsGet('ucaf_wd_'+d,'0')==='1'){return;}var _wn=Number(lsGet('ucaf_wd_n_'+d,'0'))||0;if(_wn>=2){if(!A.wdCapLog){A.wdCapLog=1;P('UCFWD cap 2/day -> stop (n='+_wn+')');}return;}var _wat=Number(lsGet('ucaf_wd_at','0'))||0;if(Date.now()-_wat<1800000){return;}var els=document.querySelectorAll('button,a,div,span,p');var c=[],ce=[];for(var i=0;i<els.length&&i<3000;i++){var el=els[i];if(el.children&&el.children.length>1){continue;}var t=String(el.innerText||el.textContent||'').replace(/\\s+/g,'');if(!t||t.length>12){continue;}if(!/提现/.test(t)){continue;}if(/记录|规则|明细|说明|任务|额度|已提现|正在/.test(t)){continue;}if(c.indexOf(t)<0){c.push(t);ce.push(el);}}\n"
+    @"function ucFarmWithdraw(){try{if(!wdOn('farm')){return;}if(window.__qkafFarm===0){return;}if(riskCoolLeft('farm')>0){return;}var d=todayStr();if(lsGet('ucaf_wd_'+d,'0')==='1'){return;}var _wn=Number(lsGet('ucaf_wd_n_'+d,'0'))||0;if(_wn>=2){if(!A.wdCapLog){A.wdCapLog=1;P('UCFWD cap 2/day -> stop (n='+_wn+')');}return;}var _wat=Number(lsGet('ucaf_wd_at','0'))||0;if(Date.now()-_wat<1800000){return;}\n"
+    @"try{lsSet('ucaf_wd_n_'+d,String(_wn+1));lsSet('ucaf_wd_at',String(Date.now()));lsSet('ucaf_wf_at',String(Date.now()));}catch(e){}\n"
+    @"P('UCFWD 打开提现页（钱包页内自动选金额/支付宝/确认）');location.href=WALLET_URL;return;\n"
+    @"var els=document.querySelectorAll('button,a,div,span,p');var c=[],ce=[];for(var i=0;i<els.length&&i<3000;i++){var el=els[i];if(el.children&&el.children.length>1){continue;}var t=String(el.innerText||el.textContent||'').replace(/\\s+/g,'');if(!t||t.length>12){continue;}if(!/提现/.test(t)){continue;}if(/记录|规则|明细|说明|任务|额度|已提现|正在/.test(t)){continue;}if(c.indexOf(t)<0){c.push(t);ce.push(el);}}\n"
     @"if(!ce.length){if(!A.wdDiag){A.wdDiag=1;var dd=[];var e2=document.querySelectorAll('button,a,div,span,p');for(var i=0;i<e2.length&&i<3000;i++){var x=e2[i];if(x.children&&x.children.length>1){continue;}var tx=String(x.innerText||x.textContent||'').replace(/\\s+/g,'');if(tx&&tx.length<=18&&/提现|红包|现金|兑换/.test(tx)){dd.push(tx);if(dd.length>=12){break;}}}P('UCFWD no button diag :: '+dd.join(' | '));}return;}\n"
     @"P('UCFWD candidates :: '+c.slice(0,8).join(' | '));var pick=0;for(var q=0;q<c.length;q++){if(/^(立即提现|全部提现|去提现|提现|立即兑换)$/.test(c[q])){pick=q;break;}}\n"
     @"var hit=ce[pick];try{lsSet('ucaf_wd_n_'+d,String(_wn+1));lsSet('ucaf_wd_at',String(Date.now()));lsSet('ucaf_wf_at',String(Date.now()));}catch(e){}P('UCFWD click \"'+c[pick]+'\" #'+(_wn+1)+'/2');ucWdAmt();ucWdTap(hit);\n"
@@ -942,7 +946,7 @@ static NSString *QKInjectJS(void) {
     @" function pick(re,nm){if(want){return;}for(var i=0;i<els.length&&i<4000;i++){var e=els[i];if(e.children&&e.children.length>1){continue;}var t=String(e.innerText||e.textContent||'').replace(/\\s+/g,'');if(!t||t.length>14||!re.test(t)){continue;}var rc=e.getBoundingClientRect?e.getBoundingClientRect():null;if(!rc||rc.width<6||rc.height<6){continue;}want=e;wantRc=rc;wantTag=t;return;}}\n"
     @" pick(/^(确认提现|确认兑换|确定|确认|立即提现|提现到支付宝|支付宝提现|换成支付宝|同意并提现|完成|开心收下|继续提现)$/,'confirm');\n"
     @" if(!want){pick(/^(支付宝|提现到支付宝)$/,'alipay');}\n"
-    @" if(!want){pick(/^(\\d+(\\.\\d+)?元|全部提现|全部)$/,'amount');}\n"
+    @" if(!want){var bestV=-1,bestE=null,bestT='';for(var i2=0;i2<els.length&&i2<4000;i2++){var e2=els[i2];if(e2.children&&e2.children.length>1){continue;}var t2=String(e2.innerText||e2.textContent||'').replace(/\\s+/g,'');var m2=t2.match(/^(\\d+(?:\\.\\d+)?)元$/);if(!m2){continue;}var rc2=e2.getBoundingClientRect?e2.getBoundingClientRect():null;if(!rc2||rc2.width<6||rc2.height<6){continue;}var v2=parseFloat(m2[1]);if(v2>bestV){bestV=v2;bestE=e2;bestT=t2;}}if(bestE){want=bestE;wantTag=bestT;}}\n"
     @" if(!want){pick(/^(提现|去提现|立即提现|提现到支付宝)$/,'entry');}\n"
     @" if(!want){\n"
     @"   A.wfMiss=(A.wfMiss||0)+1;\n"
