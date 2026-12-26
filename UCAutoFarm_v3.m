@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.34"
+#define UCAF_VER @"v4.35"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -651,7 +651,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.34';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.35';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -982,14 +982,15 @@ static NSString *QKInjectJS(void) {
     @"function quiProg(t){try{var d=t.dayTimes||{};return (d.progress||t.progress||0)+'/'+(d.target||t.target||0);}catch(e){return '-';}}\n"
     @"function quiDone(){var n=0,tot=0;try{var a=A.allTasks||[];tot=a.length;for(var i=0;i<a.length;i++){if(Number(a[i].state)===2){n++;}}}catch(e){}return n+'/'+tot;}\n"
     @"function quiETA(){\n"
-    @" var leftN=0,passes=0;try{\n"
+    @" var leftN=0,passes=0;A.needManual=0;try{\n"
     @"  var a=A.allTasks||[];\n"
     @"  for(var i=0;i<a.length;i++){var t=a[i];if(!t){continue;}if(Number(t.state)===2){continue;}\n"
     @"   if(A.skipIds&&A.skipIds[t.id]){continue;}\n"
     @"   if(A.dead&&A.dead[t.id]){continue;}\n"
     @"   if(taskOffed(t.id)){continue;}\n"
     @"   var ev=String(t.event||''),nm=String(t.name||'');\n"
-    @"   if(/call_app|open_app|browser_open|link_jump|uclink/i.test(ev)){continue;}\n"
+    @"   if(/call_app|open_app|browser_open|link_jump|uclink/i.test(ev)){A.needManual=(A.needManual||0)+1;continue;}\n"
+    @"   if(/video|reward|incent|native|minigame|ad_huichuan|search_read_click/i.test(ev)){A.needManual=(A.needManual||0)+1;continue;}\n"
     @"   if(/去支付宝|淘宝|美团|快手|七猫|饿了么|飞猪|YY|点淘|头条|百度|小米|oppo|携程|拼多多|京东|抖音|唯品会|去哪儿|菜鸟|大众点评/.test(nm)){continue;}\n"
     @"   leftN++;\n"
     @"   var d=t.dayTimes||{};var p=d.progress||0,g=d.target||0;\n"
@@ -999,10 +1000,12 @@ static NSString *QKInjectJS(void) {
     @" var sec=passes*speedGapMs()+Math.floor(passes/Math.max(1,speedBatch()))*(speedOf()===0?90:3);\n"
     @" if(!leftN){return '全部跑完';}\n"
     @" var mm=Math.floor(sec/60),ss=Math.round(sec%60);\n"
-    @" return (mm>0?(mm+'分'+ss+'秒'):(ss+'秒'))+'  (剩 '+leftN+' 个任务 / '+passes+' 次)';\n"
+    @" return (mm>0?(mm+'分'+ss+'秒'):(ss+'秒'))+'  (可自动 '+leftN+' 个 / '+passes+' 次)';\n"
     @"}\n"
     @"function quiNice(s){try{s=String(s||'');\n"
-    @" if(/^(H5F|H5X|H5F_RESP|SIGNSMP|UCUT|UCTRIG|UCSIGN|UTRAW|UT |TRIG |KPS |DIAG |SIGNHUNT|ADSKIP|T0\\[|TASKS |MYBODY|BL reset|JS installed|UCAutoFarm v)/.test(s)){return '';}\n"
+    @" if(/^(H5F|H5X|H5F_RESP|SIGNSMP|UCUT|UCTRIG|UCSIGN|UTRAW|UT |TRIG |KPS |DIAG |SIGNHUNT|ADSKIP|T0\\[|TASKS |MYBODY|BL reset|JS installed|UCAutoFarm v|SEQ |HB |SILENT)/.test(s)){return '';}\n"
+    @" if(/took \\d|total \\d|\\u9636\\u6bb5\\u2192|^[A-Za-z0-9_\\-\\[\\]{}():,\\.\\/=+ ]+$/.test(s)){return '';}\n"
+    @" if(!/[\\u4e00-\\u9fa5]/.test(s)){return '';}\n"
     @" s=s.replace(/^COMPLETE ok id=\\d+ /,'完成 ').replace(/^COMPLETE fail id=\\d+ /,'失败 ')\n"
     @"    .replace(/ id=\\d+/g,'').replace(/ state=\\d+/g,'').replace(/day=/g,'').replace(/utLen=\\d+ textLen=\\d+/g,'')\n"
     @"    .replace(/^PHASE -> /,'阶段→').replace(/^PHASE /,'')\n"
@@ -1046,7 +1049,7 @@ static NSString *QKInjectJS(void) {
     @"   h+='<div style=\"color:#9ad;margin-bottom:2px\">当前任务: '+(_t?(String(_t.name||'').slice(0,18)+'  '+quiProg(_t)):quiNow())+'</div>';\n"
     @"   h+='<div style=\"color:#fc9;margin-bottom:2px\">完成后奖励: '+(_t?(quiRw(_t)||'—'):'—')+'   本轮用时 '+fmtDur(Date.now()-(A.t0||Date.now()))+'</div>';\n"
     @"   h+='<div style=\"color:#7f8;margin-bottom:2px\">任务进度: '+quiDone()+'（已完成/总数）</div>';\n"
-    @"   h+='<div style=\"color:#c9f;margin-bottom:2px\">预计还需: '+quiETA()+'</div>';\n"
+    @"   var _eta=quiETA();h+='<div style=\"color:#c9f;margin-bottom:2px\">预计还需: '+_eta+(A.needManual?('  ·  需手动 '+(A.needManual)+' 个(视频/广告/外部App)'):'')+'</div>';\n"
     @"   h+='<div style=\"color:#7f8;margin-bottom:2px\">今日获得: 肥料 +'+gotGet('f')+'  · 元宝 +'+gotGet('c')+'  · 完成任务 '+gotGet('t')+' 个</div>';\n"
     @"   h+='<div style=\"color:#7f8;margin-bottom:5px\">本次已做: 任务 '+(A.compOk||0)+'  领奖 +'+((A.farmGain||0))+'  剩余施肥 '+(A.left>=0?A.left:'-')+'</div>';\n"
     @"   h+='<div style=\"color:#888;margin-bottom:2px\">实时日志</div>';\n"
@@ -1278,7 +1281,7 @@ static NSString *QKInjectJS(void) {
     @"if(res.ok){A.cCur++;var pz='';var pl=[];try{pl=(j&&j.data&&j.data.prizes)||[];for(var pi=0;pi<pl.length;pi++){var ri=pl[pi]&&pl[pi].rewardItem;if(ri&&ri.amount){A.farmGain=(A.farmGain||0)+ri.amount;if(ri.mark==='point'||/肥料|fert/i.test(String(ri.name||''))){gotAdd('f',ri.amount);}}}pz=JSON.stringify(pl).slice(0,140);}catch(e){}if(pl.length){A.claimOk++;A.claimed=A.claimed||{};A.claimed[t.id]=1;P('AWARD ok id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes='+pz);}else{A.claimEmpty=(A.claimEmpty||0)+1;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award empty'});P('AWARD empty id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes=[] -> skip');}}\n"
     @"else if(res.code.indexOf('SIGN')>=0&&A.signVar<3){A.signVar++;lsSet('ucaf_utvar',String(A.signVar));P('SIGN_INVALID(award) -> switch ut variant '+A.signVar);}\n"
     @"else{try{riskCheck('farm','farm/award:'+t.id,res.code,(res.j&&res.j.msg)||'');}catch(e8){}A.claimFail++;A.cCur++;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award '+res.code});P('AWARD fail id='+t.id+' '+String(t.name||'').slice(0,14)+' code='+res.code+' '+short(res.raw));}});}\n"
-    @"function doVidFarm(){if(1){try{var _vt=[];var _l=(A.allTasks||[]);for(var _i=0;_i<_l.length;_i++){var _t=_l[_i];if((_t.state===0||_t.state==='0')&&/video|ad_|reward|incent|native/i.test(String(_t.event||''))){_vt.push(String(_t.name||'').slice(0,10));}}if(_vt.length){P('VIDEO 广告/视频任务还剩 '+_vt.length+' 个（手点任务行，插件自动 跳过/继续领取/残忍离开）: '+_vt.slice(0,6).join('/'));}}catch(e){}if(!A.silentLog){A.silentLog=1;P('SILENT mode: 不再点广告，视频任务走接口直调');}nextPhase('done');return;}try{\n"
+    @"function doVidFarm(){if(1){try{var _vt=[];var _l=(A.allTasks||[]);for(var _i=0;_i<_l.length;_i++){var _t=_l[_i];if((_t.state===0||_t.state==='0')&&/video|ad_|reward|incent|native/i.test(String(_t.event||''))){_vt.push(String(_t.name||'').slice(0,10));}}if(_vt.length){P('广告/视频任务还剩 '+_vt.length+' 个，插件不再自动点广告（会反复弹窗）；要拿奖励请手动完成: '+_vt.slice(0,6).join('/'));}}catch(e){}if(!A.silentLog){A.silentLog=1;P('SILENT mode: 不再点广告，视频任务走接口直调');}nextPhase('done');return;}try{\n"
     @"  /* v3.96 农场看视频/看广告任务专用阶段：反复点任务行或「看广告领奖」气泡，最多 14 次 */\n"
     @"  if(window.__qkafEnabled===0){return;}\n"
     @"  if(window.__qkafFarm===0){P('VIDFARM skip: farm switch off');nextPhase('drawgift');return;}\n"
@@ -2254,6 +2257,8 @@ static void QKAdHardClose(void) {
     QKLog([NSString stringWithFormat:@"[ADSKIP] hardclose none wins=%@ topvc=%@", [wd componentsJoinedByString:@","], tv3 ? NSStringFromClass([tv3 class]) : @"nil"]);
 }
 static void QKTrySkipAd(void) {
+    /* v4.35: 用户明确要求移除广告自动点击（会反复弹窗、还会导致暂无广告填充） */
+    return;
     if (!qkafEnabled) return;
     if (![NSThread isMainThread]) return;
     static NSTimeInterval qkAdOnAt = 0;
