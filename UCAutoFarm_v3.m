@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.35"
+#define UCAF_VER @"v4.36"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -651,7 +651,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.35';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.36';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -688,6 +688,10 @@ static NSString *QKInjectJS(void) {
     @"function prizeFert(pl){try{var n=0;for(var i=0;i<(pl||[]).length;i++){var p=pl[i]||{};var ri=p.rewardItem||p;var nm=String(ri.name||'');if(ri.amount&&(/肥料|fert/i.test(nm)||ri.mark==='point')){n+=Number(ri.amount)||0;}}return n;}catch(e){return 0;}}\n"
     @"function prizeCoin(pl){try{var n=0;for(var i=0;i<(pl||[]).length;i++){var p=pl[i]||{};var ri=p.rewardItem||p;var nm=String(ri.name||'');if(ri.amount&&/元宝|金币|coin|yuanbao/i.test(nm)){n+=Number(ri.amount)||0;}}return n;}catch(e){return 0;}}\n"
     @"function todayStr(){var d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();}\n"
+    @"function awdEmptyKey(){return 'ucaf_awdempty_'+todayStr();}\n"
+    @"function awdEmptyMap(){try{var s=lsGet(awdEmptyKey(),'')||'';var o={};if(s){var a=s.split(',');for(var i=0;i<a.length;i++){if(a[i]){o[a[i]]=1;}}}return o;}catch(e){return {};}}\n"
+    @"function awdEmptyHas(id){try{return !!awdEmptyMap()[String(id)];}catch(e){return false;}}\n"
+    @"function awdEmptyAdd(id){try{var o=awdEmptyMap();if(o[String(id)]){return;}o[String(id)]=1;var a=[];for(var k in o){a.push(k);}lsSet(awdEmptyKey(),a.join(','));}catch(e){}}\n"
     @"function isFarm(){try{var h=location.href||'';try{h=decodeURIComponent(h);}catch(e2){}if(h.indexOf('quark_baba_farm')>=0||h.indexOf('ucfarm')>=0||h.indexOf('broccoli.uc.cn')>=0||h.indexOf('farm.uc.cn')>=0||h.indexOf('Jk2h5O9PP')>=0||h.indexOf('farm-server.quark.cn')>=0||/baba[_\\\\-]?farm/i.test(h)){return true;}return false;}catch(e){return false;}}\n"
     @"function srch(){try{var h=location.href||'';var i=h.indexOf('?');if(i<0){return '';}var s=h.slice(i);var j=s.indexOf('#');if(j>=0){s=s.slice(0,j);}return s;}catch(e){return '';}}\n"
     @"function qget(k){try{var q=new URLSearchParams(srch());return q.get(k)||'';}catch(e){return '';}}\n"
@@ -1050,7 +1054,9 @@ static NSString *QKInjectJS(void) {
     @"   h+='<div style=\"color:#fc9;margin-bottom:2px\">完成后奖励: '+(_t?(quiRw(_t)||'—'):'—')+'   本轮用时 '+fmtDur(Date.now()-(A.t0||Date.now()))+'</div>';\n"
     @"   h+='<div style=\"color:#7f8;margin-bottom:2px\">任务进度: '+quiDone()+'（已完成/总数）</div>';\n"
     @"   var _eta=quiETA();h+='<div style=\"color:#c9f;margin-bottom:2px\">预计还需: '+_eta+(A.needManual?('  ·  需手动 '+(A.needManual)+' 个(视频/广告/外部App)'):'')+'</div>';\n"
-    @"   h+='<div style=\"color:#7f8;margin-bottom:2px\">今日获得: 肥料 +'+gotGet('f')+'  · 元宝 +'+gotGet('c')+'  · 完成任务 '+gotGet('t')+' 个</div>';\n"
+    @"   h+='<div style=\"color:#7f8;margin-bottom:2px\">今日获得: 肥料 +'+gotGet('f')+'  ·  元宝 +'+gotGet('c')+'  ·  完成任务 '+gotGet('t')+' 个</div>';\n"
+    @"   var _emc=Object.keys(awdEmptyMap()).length;\n"
+    @"   if(_emc){h+='<div style=\"color:#999;margin-bottom:2px\">回传型待手动: '+_emc+' 个（领奖为空，今日已封不重试）</div>';}\n"
     @"   h+='<div style=\"color:#7f8;margin-bottom:5px\">本次已做: 任务 '+(A.compOk||0)+'  领奖 +'+((A.farmGain||0))+'  剩余施肥 '+(A.left>=0?A.left:'-')+'</div>';\n"
     @"   h+='<div style=\"color:#888;margin-bottom:2px\">实时日志</div>';\n"
     @"   var raw=window.__qkafUiLog||[],lines=[];\n"
@@ -1157,7 +1163,7 @@ static NSString *QKInjectJS(void) {
     @"var todo=[],claim=[];var st={};var ui=[];\n"
     @"for(var i=0;i<vs.length;i++){var t=vs[i];var s=String(t.state);st[s]=(st[s]||0)+1;\n"
     @"ui.push({n:String(t.name||''),s:t.state,p:t.progress,t:t.target});if(ucSkipMini(t)){continue;}if(Number(t.state)===0&&ucSkipLow(t)){continue;}\n"
-    @"if(t.state===1){if(!(A.skipIds&&A.skipIds[t.id])&&!(A.claimed&&A.claimed[t.id])&&!taskOffed(t.id))claim.push(t);}\n"
+    @"if(t.state===1){if(!(A.skipIds&&A.skipIds[t.id])&&!(A.claimed&&A.claimed[t.id])&&!taskOffed(t.id)&&!awdEmptyHas(t.id))claim.push(t);}\n"
     @"else if(t.state===0){if(t.event!=='store'&&!(A.skipIds&&A.skipIds[t.id])&&!taskOffed(t.id)){if(/progressive/i.test(String(t.event||''))||(t.dayTimes&&t.dayTimes.target>=100)){A._late=(A._late||[]);A._late.push(t);}else{todo.push(t);}}}}if(A._late&&A._late.length){todo=todo.concat(A._late);A._late=[];}\n"
     @"var ss=[];for(var k in st){ss.push(k+':'+st[k]);}\n"
     @"P('TASKS n='+vs.length+' states='+ss.join(',')+' todo='+todo.length+' claim='+claim.length+' round='+(A.cycle||0)+' skipped='+((A.skipped&&A.skipped.length)||0));\n"
@@ -1278,7 +1284,8 @@ static NSString *QKInjectJS(void) {
     @"if(Date.now()-A.last<1800+Math.random()*1500){return;}\n"
     @"var t=A.claim[A.cCur];A.last=Date.now();A.busy=1;A.busyAt=Date.now();\n"
     @"trig(t,'award').then(function(res){A.busy=0;var j=res.j;\n"
-    @"if(res.ok){A.cCur++;var pz='';var pl=[];try{pl=(j&&j.data&&j.data.prizes)||[];for(var pi=0;pi<pl.length;pi++){var ri=pl[pi]&&pl[pi].rewardItem;if(ri&&ri.amount){A.farmGain=(A.farmGain||0)+ri.amount;if(ri.mark==='point'||/肥料|fert/i.test(String(ri.name||''))){gotAdd('f',ri.amount);}}}pz=JSON.stringify(pl).slice(0,140);}catch(e){}if(pl.length){A.claimOk++;A.claimed=A.claimed||{};A.claimed[t.id]=1;P('AWARD ok id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes='+pz);}else{A.claimEmpty=(A.claimEmpty||0)+1;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award empty'});P('AWARD empty id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes=[] -> skip');}}\n"
+    @"if(res.ok){A.cCur++;var pz='';var pl=[];try{pl=(j&&j.data&&j.data.prizes)||[];for(var pi=0;pi<pl.length;pi++){var ri=pl[pi]&&pl[pi].rewardItem;if(ri&&ri.amount){A.farmGain=(A.farmGain||0)+ri.amount;if(ri.mark==='point'||/肥料|fert/i.test(String(ri.name||''))){gotAdd('f',ri.amount);}}}pz=JSON.stringify(pl).slice(0,140);}catch(e){}if(pl.length){A.claimOk++;A.claimed=A.claimed||{};A.claimed[t.id]=1;P('AWARD ok id='+t.id+' '+String(t.name||'').slice(0,14)+' prizes='+pz);}else{A.claimEmpty=(A.claimEmpty||0)+1;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;awdEmptyAdd(t.id);A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award empty'});\n"
+    @"       var _em=Object.keys(awdEmptyMap()).length;P('AWARD 领奖为空 id='+t.id+' '+String(t.name||'').slice(0,14)+' -> 今日不再重试(共'+_em+'个回传型任务需手动)');}}\n"
     @"else if(res.code.indexOf('SIGN')>=0&&A.signVar<3){A.signVar++;lsSet('ucaf_utvar',String(A.signVar));P('SIGN_INVALID(award) -> switch ut variant '+A.signVar);}\n"
     @"else{try{riskCheck('farm','farm/award:'+t.id,res.code,(res.j&&res.j.msg)||'');}catch(e8){}A.claimFail++;A.cCur++;A.skipIds=A.skipIds||{};A.skipIds[t.id]=1;A.skipped=A.skipped||[];A.skipped.push({n:String(t.name||'').slice(0,14),id:t.id,why:'award '+res.code});P('AWARD fail id='+t.id+' '+String(t.name||'').slice(0,14)+' code='+res.code+' '+short(res.raw));}});}\n"
     @"function doVidFarm(){if(1){try{var _vt=[];var _l=(A.allTasks||[]);for(var _i=0;_i<_l.length;_i++){var _t=_l[_i];if((_t.state===0||_t.state==='0')&&/video|ad_|reward|incent|native/i.test(String(_t.event||''))){_vt.push(String(_t.name||'').slice(0,10));}}if(_vt.length){P('广告/视频任务还剩 '+_vt.length+' 个，插件不再自动点广告（会反复弹窗）；要拿奖励请手动完成: '+_vt.slice(0,6).join('/'));}}catch(e){}if(!A.silentLog){A.silentLog=1;P('SILENT mode: 不再点广告，视频任务走接口直调');}nextPhase('done');return;}try{\n"
