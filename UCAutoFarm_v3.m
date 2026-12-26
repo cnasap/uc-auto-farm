@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.42"
+#define UCAF_VER @"v4.43"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -652,7 +652,7 @@ static NSString *QKInjectJS(void) {
     @"var WALLET_URL='https://broccoli.uc.cn/apps/Y3PLALKZ8/routes/farm-wallet?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=S%3Acustom%7CC%3Afull_screen%7COPT%3AIMMERSIVE%401&webCompassApp=true&compass_params=name%3Aucfarmwallet';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.42';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.43';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -893,8 +893,8 @@ static NSString *QKInjectJS(void) {
     @"function taskOffSet(id,off){try{var o=taskOffList();if(off){o[String(id)]=1;}else{delete o[String(id)];}lsSet('ucaf_taskoff',JSON.stringify(o));P('SWITCH task '+(off?'OFF':'ON')+' id='+id);}catch(e){}}\n"
     @"function wdOn(which){try{return lsGet('ucaf_wd_'+which,'1')==='1';}catch(e){return true;}}\n"
     @"function wdSet(which,on){try{lsSet('ucaf_wd_'+which,on?'1':'0');P('SWITCH withdraw '+which+'='+(on?'1':'0'));}catch(e){}}\n"
-    @"function farmOn(){try{return !(window.__qkafFarm===0||lsGet('ucaf_off_farm','0')==='1');}catch(e){return true;}}\n"
-    @"function coinOn(){try{return !(window.__qkafCoin===0||lsGet('ucaf_off_coin','0')==='1');}catch(e){return true;}}\n"
+    @"function farmOn(){try{var mem=(window.__qkafFarm===0),per=(lsGet('ucaf_off_farm','0')==='1');if(mem!==per&&!A.swLog){A.swLog=1;P('开关核对 农场: 内存'+(mem?'关':'开')+' 持久'+(per?'关':'开')+' -> 以开为准');}return !(mem&&per);}catch(e){return true;}}\n"
+    @"function coinOn(){try{var mem=(window.__qkafCoin===0),per=(lsGet('ucaf_off_coin','0')==='1');if(mem!==per&&!A.swLog2){A.swLog2=1;P('开关核对 元宝: 内存'+(mem?'关':'开')+' 持久'+(per?'关':'开')+' -> 以开为准');}return !(mem&&per);}catch(e){return true;}}\n"
     @"function fullOn(){try{return lsGet('ucaf_full','0')==='1';}catch(e){return false;}}\n"
     @"function speedOf(){try{var v=Number(lsGet('ucaf_speed','0'));return (v===1||v===2)?v:0;}catch(e){return 0;}}\n"
     @"function speedName(){var v=speedOf();return v===2?'极速':(v===1?'标准':'保守');}\n"
@@ -972,7 +972,7 @@ static NSString *QKInjectJS(void) {
     @"}catch(e){}}\n"
     @"function doBoot(){ucAccInit();\n"
     @"if(ucSeqNav()){return;}\n"
-    @"if(isCoin()){A.phase='coin';if(window.__qkafCoin===0){A.uiMsg='元宝开关已关';P('COIN switch off -> skip coin');return;}try{var SK3='ucaf_seq_'+todayStr();var sq3={};try{sq3=JSON.parse(lsGet(SK3,'{}')||'{}');}catch(e){}sq3=sq3||{};if(false&&!sq3.farm){sq3.farm=0;lsSet(SK3,JSON.stringify(sq3));P('SEQ coin visited, farm pending -> back to farm');location.href=FARM_URL;return;}P('SEQ walfare: stay on coin (no bounce to farm)');}catch(e){}P('COIN page -> switch coin probe');return;}\n"
+    @"if(isCoin()){A.phase='coin';if(!coinOn()){A.uiMsg='元宝开关已关';P('COIN switch off -> skip coin');return;}try{var SK3='ucaf_seq_'+todayStr();var sq3={};try{sq3=JSON.parse(lsGet(SK3,'{}')||'{}');}catch(e){}sq3=sq3||{};if(false&&!sq3.farm){sq3.farm=0;lsSet(SK3,JSON.stringify(sq3));P('SEQ coin visited, farm pending -> back to farm');location.href=FARM_URL;return;}P('SEQ walfare: stay on coin (no bounce to farm)');}catch(e){}P('COIN page -> switch coin probe');return;}\n"
     @"if(isFarm()&&window.__qkafFarm===0){A.phase='done';A.uiMsg='农场开关已关';if(!coinOn()){A.phase='done';A.uiMsg='两个开关都关';P('FARM switch off + coin off -> do nothing');return;}\n"
     @"P('FARM switch off -> skip farm, go coin');try{lsSet('ucaf_seq_'+todayStr(),JSON.stringify({farm:1,coin:1,wf:1,wfj:Date.now()}));}catch(e){}if(window.__qkafCoin!==0){setTimeout(function(){try{location.href='https://broccoli.uc.cn/apps/NKFx5XAhx/routes/walfare?webCompassApp=true&compass_params=name:uclitewelfarenew&uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp';}catch(e){}},1500);}return;}\n"
     @"if(isFarm()&&lsGet('ucaf_done_day','')===todayStr()+'|'+VER){A.phase='done';try{var SK4='ucaf_seq_'+todayStr();var sq4={};try{sq4=JSON.parse(lsGet(SK4,'{}')||'{}');}catch(e){}sq4=sq4||{};if(sq4.wf&&Date.now()-(sq4.wfj||0)<30000){return;}sq4.wf=1;sq4.wfj=Date.now();sq4.farm=1;sq4.coin=1;sq4.jump=Date.now();lsSet(SK4,JSON.stringify(sq4));try{if(riskCoolLeft('coin')>0){if(!A.doneStayLog){A.doneStayLog=1;P('FARM already done; coin cooling -> stay farm');}return;}var _wfj=Number(lsGet('ucaf_wfjump_at','0'))||0;if(Date.now()-_wfj<120000){if(!A.doneStayLog2||Date.now()-A.doneStayLog2>30000){A.doneStayLog2=Date.now();P('FARM done; jump cooldown -> stay farm');}return;}lsSet('ucaf_wfjump_at',String(Date.now()));}catch(e){}if(!coinOn()){if(!A.coinOffStay||Date.now()-A.coinOffStay>60000){A.coinOffStay=Date.now();P('FARM done; coin switch off -> stay farm (no walfare jump) v409');}return;}\n"
@@ -2604,6 +2604,8 @@ static void QKPump(void) {
                 if (![inst isEqualToString:@"1"]) {
                     [wv evaluateJavaScript:QKInjectJS() completionHandler:^(id r2, NSError *e2) {
                         if (e2) QKLog([NSString stringWithFormat:@"inject err %@", e2.localizedDescription]);
+                        /* v4.43: 新页面刚注入完，主动推一次开关状态，避免页面从 localStorage 读到过期的“关” */
+                        [wv evaluateJavaScript:[NSString stringWithFormat:@"try{window.__qkafSetSwitch&&window.__qkafSetSwitch(%d,%d)}catch(e){}", qkafFarm ? 1 : 0, qkafCoin ? 1 : 0] completionHandler:nil];
                     }];
                     return;
                 }
