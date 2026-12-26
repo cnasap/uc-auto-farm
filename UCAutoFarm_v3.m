@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.30"
+#define UCAF_VER @"v4.31"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -651,7 +651,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.30';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.31';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -2259,7 +2259,7 @@ static void QKTrySkipAd(void) {
     static NSTimeInterval qkAdOnAt = 0;
     NSTimeInterval qkNowS = [[NSDate date] timeIntervalSince1970];
     BOOL qkAdOn = QKAdContextActive();
-    if (qkAdOn) { if (!qkAdOnAt) { qkAdOnAt = qkNowS; QKLog(@"[ADSKIP] ad context on, hold 8s before first tap"); } }
+    if (qkAdOn) { if (!qkAdOnAt) { qkAdOnAt = qkNowS; QKLog(@"[ADSKIP] ad context on, 1.5s 后开始找跳过"); } }
     else { qkAdOnAt = 0; }
     static BOOL qkGateSet = NO;
     if (qkAdOn != qkGateSet) {
@@ -2268,7 +2268,7 @@ static void QKTrySkipAd(void) {
         if (gw) { @try { [gw evaluateJavaScript:[NSString stringWithFormat:@"window.__qkAdGate=%d;window.__qkAdGateAt=Date.now();", qkAdOn ? 1 : 0] completionHandler:nil]; } @catch (NSException *e) {} }
         QKLog([NSString stringWithFormat:@"[ADSKIP] gate -> %d", qkAdOn ? 1 : 0]);
     }
-    if (qkAdOn && qkNowS - qkAdOnAt < 8) return;
+    if (qkAdOn && qkNowS - qkAdOnAt < 1.5) return;
     static NSTimeInterval qkAdHardAt = 0;
     if (qkAdOn) {
         if (!qkAdHardAt) qkAdHardAt = qkNowS;
@@ -2342,13 +2342,13 @@ static void QKTrySkipAd(void) {
     if (!qkAdOn) { qkStage = 0; qkStageAt = 0; }
     if (qkAdOn && (!qkStageAt || qkT2 - qkStageAt > 25)) { qkStageAt = qkT2; if (qkStage >= 2) qkStage = 0; }
     if (qkStage == 0 && bestClaim) { pick = bestClaim; pickTxt = bestClaimTxt; pickKind = 2; }
-    else if (qkStage == 0 && bestSkip && qkAdOnAt > 0 && qkT2 - qkAdOnAt >= 45) { pick = bestSkip; pickTxt = bestSkipTxt; pickKind = 1; }
+    else if (qkStage == 0 && bestSkip && qkAdOnAt > 0 && qkT2 - qkAdOnAt >= 1.5) { pick = bestSkip; pickTxt = bestSkipTxt; pickKind = 1; }
     else if (qkStage <= 1 && bestClaim) { pick = bestClaim; pickTxt = bestClaimTxt; pickKind = 2; }
     else if (qkStage >= 2 && bestClose) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
-    else if (qkStage >= 1 && bestClose && qkT2 - qkStageAt > 8) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
+    else if (qkStage >= 1 && !bestClaim && bestClose && qkT2 - qkStageAt > 6) { pick = bestClose; pickTxt = bestCloseTxt; pickKind = 3; }
     if (pick && qkT2 - qkStepAt < 3) return;
     if (pick) {
-        if (pickKind == 1 && qkAdOnAt > 0 && qkT2 - qkAdOnAt < 45) return;   /* v4.05: 先让广告自然播 ~45s，点太早会弹“未看完”并作废奖励 */
+        if (pickKind == 1 && qkAdOnAt > 0 && qkT2 - qkAdOnAt < 1.5) return;   /* v4.31: 对齐去广告插件，出现跳过就点，但绝不加速视频 */
         qkStepAt = qkT2;
         qkStepSeq++;
         UIView *tp = pick; int up4 = 0;
