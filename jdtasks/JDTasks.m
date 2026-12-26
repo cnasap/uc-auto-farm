@@ -22,7 +22,7 @@
 #import "JDTasks_JS.h"
 
 #define JDTS_PRE @"jdts_"
-#define JDTS_VER @"JDTasks v1.6 (iOS14.4) 京东保号任务 [WebContent失效熔断+主界面进度+设置子面板]"
+#define JDTS_VER @"JDTasks v1.7 (iOS14.4) 京东保号任务 [无签名0请求+独立冷却+页面真实签到观测]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void JDTSAdminJS(NSString *js);

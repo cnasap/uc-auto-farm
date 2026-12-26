@@ -1,1 +1,1 @@
-JDTasks v1.6 2026-12-26 WebContent进程终止熔断(WEB_DEAD)+inject err限频+保留v1.5启动修复
+JDTasks v1.7 2026-12-26 移除无签名明文api兜底(0请求)+每项独立冷却+页面真实签到响应观测+模板诊断

@@ -10,13 +10,15 @@
  *   4. v1.4: 京豆接口优先原样重放页面真实带 h5st 签名模板, 无模板才退回明文 api;
  *            同时输出每项任务状态(完成/未完成/跳过/未启用/冷却)供主面板展示
  *   5. 农场/话费默认关, 只复用当前页面真实捕获到的请求模板, 无模板则 0 请求
+ *   6. v1.7: 全线取消无签名明文 api 兜底(实测 signBeanIndex DG-9999 / signBeanAct S109
+ *      均由 appid=ld 无 h5st 明文通道触发), 无真实签名模板一律 0 请求;
+ *      每项任务独立冷却, 单项限流不再冻结其它任务; 观测页面真实签到响应, 0 请求记录完成。
  */
 (function () {
   if (window.__jdtsInstalled) return;
   if (!/(^|\.)jd\.com$/i.test(location.hostname)) return;
   window.__jdtsInstalled = 1;
 
-  var API = 'https://api.m.jd.com/client.action';
   var CFG = {
     enabled: false, beanSign: true, beanTasks: true,
     farmCollect: false, farmFert: false, phoneBill: false,
@@ -30,11 +32,13 @@
   var SOFT_RISK_RE = /S109|人数较多/i;   /* v1.3: 签到高峰软限流, 非黑号/封禁 */
   var SOFT_COOL_MIN = 60;                /* 短冷却 60 分钟 */
   var SOFT_RETRY_MAX = 2;                /* 当日最多 2 次软重试, 用尽转 24h */
-  var COOL_UNTIL = 0, COOL_REASON = '', PUNISH_LOCK = false;
+  var COOL = {};        /* v1.7: 每项任务独立冷却, key -> 到期时间戳 */
+  var COOL_REASON = '', PUNISH_LOCK = false;
   var lastAct = 0, booted = Date.now(), running = false;
   var lastUiAt = 0;   /* v1.2：30s 低频 UI 心跳，便于判断前台是否真正活跃 */
   var captured = [];   /* 页面真实请求模板 (含 h5st), 只记录不篡改 */
   var rawFetch = null; /* v1.4: 保存未 hook 的原始 fetch, 避免本引擎明文请求污染 captured */
+  var ranApi = false;  /* v1.7: 本轮是否真的重放过签名模板(决定 dailyCap 计数) */
 
   function now() { return Date.now(); }
   function today() {
@@ -49,11 +53,21 @@
   function isRisk(s) {
     return /VH304|TI120|火爆|人数较多|验证码|风控|risk|RGV587|captcha|频繁|操作过快/i.test(s || '');
   }
-  function cool(minutes, reason) {
-    COOL_UNTIL = now() + minutes * 60000;
+  function cool(minutes, reason, k) {
+    if (k) COOL[k] = now() + minutes * 60000;
     COOL_REASON = reason;
     ST.risk++;
-    log('JDTS_RISK|' + reason + ' -> 冷却 ' + minutes + ' 分钟');
+    log('JDTS_RISK|' + (k ? k + ' ' : '') + reason + ' -> 冷却 ' + minutes + ' 分钟');
+  }
+  function taskCool(k) { return COOL[k] || 0; }
+  function maxCool() {
+    var m = 0, r = '';
+    for (var k in COOL) {
+      if (Object.prototype.hasOwnProperty.call(COOL, k) && COOL[k] > now() && COOL[k] > m) {
+        m = COOL[k]; r = LAST[k] || '';
+      }
+    }
+    return { until: Math.floor(m / 1000), reason: r };
   }
   function dayState() {
     var d = today();
@@ -64,12 +78,6 @@
       }
     return d;
   }
-  function uuid() {
-    var s = '', cs = '0123456789abcdef';
-    for (var i = 0; i < 16; i++) s += cs.charAt(Math.floor(Math.random() * 16));
-    return s;
-  }
-
   /* 记录页面真实请求模板(含 h5st 签名), 供农场/话费页内安全复用 */
   function hookTemplates() {
     var of = window.fetch;
@@ -84,7 +92,24 @@
                                      body: (init && init.body) || '', fid: fid, t: now() });
           }
         } catch (e) {}
-        return of.apply(this, arguments);
+        var res = of.apply(this, arguments);
+        /* v1.7: 观测页面自发签到请求的成功响应, 0 额外请求记录完成 */
+        try {
+          if (res && typeof res.then === 'function' && u.indexOf('signBeanAct') >= 0) {
+            res.then(function (r) {
+              if (r && typeof r.clone === 'function' && ST.beanSign < 1) {
+                return r.clone().text().then(function (t) {
+                  var jj = parseRes(t), cc = String(jj && (jj.errorCode != null ? jj.errorCode : '') || '');
+                  if (cc === '0' || cc === '200' || /success/i.test(cc)) {
+                    ST.beanSign = 1; LAST.beanSign = '已完成(页面真实签到)';
+                    log('页面真实签到完成, 插件 0 请求');
+                  }
+                });
+              }
+            }).catch(function () {});
+          }
+        } catch (e) {}
+        return res;
       };
       window.fetch.__jdtsHooked = true;
     }
@@ -105,6 +130,22 @@
                                        body: b || '', fid: fid, t: now() });
             }
           } catch (e) {}
+          /* v1.7: XHR 通道同样观测页面真实签到完成 */
+          try {
+            if (u.indexOf('signBeanAct') >= 0) {
+              var self = this;
+              this.addEventListener('load', function () {
+                try {
+                  if (ST.beanSign >= 1) return;
+                  var jj = parseRes(self.responseText), cc = String(jj && (jj.errorCode != null ? jj.errorCode : '') || '');
+                  if (cc === '0' || cc === '200' || /success/i.test(cc)) {
+                    ST.beanSign = 1; LAST.beanSign = '已完成(页面真实签到)';
+                    log('页面真实签到完成, 插件 0 请求');
+                  }
+                } catch (e) {}
+              });
+            }
+          } catch (e) {}
           return os.apply(this, arguments);
         };
         XMLHttpRequest.prototype.send.__jdtsHooked = true;
@@ -117,9 +158,9 @@
   }
   function rf() { return (rawFetch || window.fetch).apply(window, arguments); }
 
-  /* v1.4: 优先原样重放本页真实带 h5st 签名的请求模板(无伪造/无篡改);
-     无模板才退回 jd_daily.py 明文格式, 并打完整响应诊断供排障。 */
-  function api(fid, body) {
+  /* v1.7: 仅原样重放本页真实带 h5st 签名的请求模板(无伪造/无篡改);
+     无模板一律 0 请求 —— 旧 appid=ld 明文通道实测触发 DG-9999/S109, 已彻底移除。 */
+  function api(fid, k) {
     var tpl = null;
     for (var i = captured.length - 1; i >= 0; i--) {
       var c = captured[i];
@@ -128,30 +169,24 @@
         tpl = c; break;
       }
     }
-    if (tpl) {
-      var opt = { method: tpl.method || 'GET', credentials: 'include', mode: 'cors',
-                  headers: { 'Accept': '*/*', 'Referer': 'https://h5.m.jd.com/' } };
-      if (/^POST$/i.test(opt.method) && tpl.body) opt.body = tpl.body;
-      log('API_TPL|' + fid + '|真实签名模板重放');
-      return rf(tpl.url, opt).then(function (r) { return r.text(); }).then(parseRes)
-        .catch(function (e) { return { error: String(e).slice(0, 80) }; });
+    if (!tpl) {
+      if (k) {
+        COOL[k] = now() + 10 * 60000;   /* 10 分钟后复查页面是否产生签名模板 */
+        LAST[k] = '等待页面真实签名模板';
+      }
+      ranApi = false;
+      log('NO_TPL|' + fid + '|无真实签名模板, 0 请求跳过');
+      return Promise.resolve(null);
     }
-    var p = {
-      functionId: fid, appid: 'ld', client: 'android', clientVersion: '11.0.0',
-      networkType: 'wifi', osVersion: '31', uuid: uuid(), timestamp: String(now())
-    };
-    var url = API + '?' + Object.keys(p).map(function (k) {
-      return encodeURIComponent(k) + '=' + encodeURIComponent(p[k]);
-    }).join('&');
-    return rf(url, {
-      method: 'POST', credentials: 'include', mode: 'cors',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                 'Accept': '*/*', 'Referer': 'https://h5.m.jd.com/' },
-      body: 'body=' + encodeURIComponent(JSON.stringify(body)) + '&build=167728'
-    }).then(function (r) { return r.text(); }).then(parseRes)
+    var opt = { method: tpl.method || 'GET', credentials: 'include', mode: 'cors',
+                headers: { 'Accept': '*/*', 'Referer': 'https://h5.m.jd.com/' } };
+    if (/^POST$/i.test(opt.method) && tpl.body) opt.body = tpl.body;
+    ranApi = true;
+    log('API_TPL|' + fid + '|真实签名模板重放');
+    return rf(tpl.url, opt).then(function (r) { return r.text(); }).then(parseRes)
       .catch(function (e) { return { error: String(e).slice(0, 80) }; });
   }
-  function handleRes(j, tag) {
+  function handleRes(j, tag, k) {
     var code = String(j && (j.errorCode != null ? j.errorCode : (j.code != null ? j.code : '')) || '');
     var s = code + ' ' + String(j && (j.errorMessage || '')) +
             ' ' + String(j && (j.error || '')) + ' ' + String(j && (j.echo || ''));
@@ -162,24 +197,26 @@
     /* v1.3: S109/「人数较多」单独走短冷却, 且当日最多 2 次; 用尽按硬风控 24h 停手 */
     if (SOFT_RISK_RE.test(s)) {
       if (ST.softRetry >= SOFT_RETRY_MAX) {
-        cool(1440, tag + ' 高峰软限流已用尽(当日' + ST.softRetry + '/' + SOFT_RETRY_MAX + '): ' + s.slice(0, 70));
+        cool(1440, tag + ' 高峰软限流已用尽(当日' + ST.softRetry + '/' + SOFT_RETRY_MAX + '): ' + s.slice(0, 70), k);
         return true;
       }
       ST.softRetry++;
       cool(SOFT_COOL_MIN, tag + ' 高峰限流(软冷却' + SOFT_COOL_MIN + 'm, 当日' +
-           ST.softRetry + '/' + SOFT_RETRY_MAX + '): ' + s.slice(0, 70));
+           ST.softRetry + '/' + SOFT_RETRY_MAX + '): ' + s.slice(0, 70), k);
       return true;
     }
-    if (isRisk(s)) { cool(1440, tag + ' 命中风控: ' + s.slice(0, 70)); return true; }
+    if (isRisk(s)) { cool(1440, tag + ' 命中风控: ' + s.slice(0, 70), k); return true; }
     return false;
   }
 
   function doBeanSign() {
     if (ST.beanSign >= 1) { log('京豆签到: 今日已执行, 跳过'); return Promise.resolve({ ok: true }); }
-    return api('signBeanIndex', { flag: 'cp_sign', version: 2, channel: '签到领京豆' }).then(function (j) {
-      if (handleRes(j, 'signBeanIndex')) return { ok: false, stop: true };
-      return api('signBeanAct', { flag: 'cp_sign', version: 2, channel: '签到领京豆' }).then(function (a) {
-        if (handleRes(a, 'signBeanAct')) return { ok: false, stop: true };
+    return api('signBeanIndex', 'beanSign').then(function (j) {
+      if (!j) return { ok: true, skipped: true };
+      if (handleRes(j, 'signBeanIndex', 'beanSign')) return { ok: false, stop: true };
+      return api('signBeanAct', 'beanSign').then(function (a) {
+        if (!a) return { ok: true, skipped: true };
+        if (handleRes(a, 'signBeanAct', 'beanSign')) return { ok: false, stop: true };
         ST.beanSign = 1;
         var d = a.data || {};
         LAST.beanSign = '已完成';
@@ -191,19 +228,9 @@
 
   function doBeanTasks() {
     if (ST.beanTasks >= 1) { log('京豆任务: 今日已执行, 跳过'); return Promise.resolve({ ok: true }); }
-    return api('beanHomeIconDoTask', { flag: '0', viewChannel: 'myjd' }).then(function (r1) {
-      if (handleRes(r1, 'beanHomeIconDoTask')) return { ok: false, stop: true };
-      return new Promise(function (res) { setTimeout(res, rand(2000, 4000)); });
-    }).then(function (p) {
-      if (p && p.stop) return p;
-      return api('beanHomeIconDoTask', { flag: '1', viewChannel: 'AppHome' });
-    }).then(function (r2) {
-      if (!r2 || r2.stop) return r2 || { ok: false };
-      if (handleRes(r2, 'beanHomeIconDoTask')) return { ok: false, stop: true };
-      return api('beanTaskList', { viewChannel: 'AppHome', beanVersion: 1 });
-    }).then(function (res) {
-      if (!res || res.stop) return res || { ok: false };
-      if (handleRes(res, 'beanTaskList')) return { ok: false, stop: true };
+    return api('beanTaskList', 'beanTasks').then(function (res) {
+      if (!res) return { ok: true, skipped: true };
+      if (handleRes(res, 'beanTaskList', 'beanTasks')) return { ok: false, stop: true };
       var tasks = ((res.data || {}).taskInfos) || [];
       log('京豆任务列表: ' + tasks.length + ' 项');
       var done = 0, maxSub = Math.min(CFG.typeCap || 10, 10);
@@ -211,21 +238,22 @@
       for (var i = 0; i < tasks.length && done < maxSub; i++) {
         (function (t) {
           chain = chain.then(function () {
-            if (done >= maxSub || COOL_UNTIL > now()) return;
+            if (done >= maxSub || taskCool('beanTasks') > now()) return;
             if ((t.times || 0) >= (t.maxTimes || 1)) return;
             var subs = t.subTaskVOS || [];
             for (var j = 0; j < subs.length; j++) {
               var sub = subs[j];
               if (sub.status !== 1 || !sub.taskToken) continue;
-              var token = sub.taskToken;
-              return api('beanDoTask', { actionType: 1, taskToken: token }).then(function (r) {
-                if (handleRes(r, 'beanDoTask')) return { stop: true };
+              return api('beanDoTask', 'beanTasks').then(function (r) {
+                if (!r) return { stop: true };
+                if (handleRes(r, 'beanDoTask', 'beanTasks')) return { stop: true };
                 var wait = (t.taskType === 8 || t.taskType === 9)
                   ? Math.min(t.waitDuration || 5, 15) * 1000 + rand(1000, 3000) : rand(500, 1500);
                 return new Promise(function (rs) { setTimeout(rs, wait); }).then(function () {
-                  return api('beanDoTask', { actionType: 0, taskToken: token });
+                  return api('beanDoTask', 'beanTasks');
                 }).then(function (r0) {
-                  if (handleRes(r0, 'beanDoTask')) return { stop: true };
+                  if (!r0) return { stop: true };
+                  if (handleRes(r0, 'beanDoTask', 'beanTasks')) return { stop: true };
                   done++; ST.doneSub++;
                   log('京豆任务 OK: ' + (t.taskName || '?'));
                 });
@@ -251,18 +279,20 @@
   function replayTemplate(kind, pattern, stKey) {
     if (ST[stKey] >= 1) { log(kind + ': 今日已执行, 跳过'); return Promise.resolve({ ok: true }); }
     var valid = captured.filter(function (c) {
-      return pattern.test(c.fid) && (now() - c.t < 600000) && /^GET$/i.test(c.method);
+      return pattern.test(c.fid) && (now() - c.t < 600000) && /^GET$/i.test(c.method) &&
+             (c.url.indexOf('h5st=') >= 0 || String(c.body || '').indexOf('h5st') >= 0);
     });
     if (!valid.length) {
-      log(kind + ': 当前页面未捕获到可用的真实请求模板, 0 请求跳过');
-      ST[stKey] = 1; ST.skipped++;
-      LAST[stKey] = '跳过(无模板)';
+      COOL[stKey] = now() + 10 * 60000;
+      LAST[stKey] = '等待页面真实签名模板';
+      log(kind + ': 当前页面未捕获到可用的真实签名模板, 0 请求跳过');
       return Promise.resolve({ ok: true, skipped: true });
     }
     var tpl = valid[valid.length - 1];
+    ranApi = true;
     return rf(tpl.url, { method: 'GET', credentials: 'include', mode: 'cors' })
       .then(function (r) { return r.text(); }).then(function (t) {
-        try { var j = JSON.parse(t); if (handleRes(j, kind)) return { ok: false, stop: true }; } catch (e) {}
+        try { var j = parseRes(t); if (handleRes(j, kind, stKey)) return { ok: false, stop: true }; } catch (e) {}
         ST[stKey] = 1;
         LAST[stKey] = '已完成';
         log(kind + ' OK: 复用页面真实模板 ' + tpl.fid);
@@ -282,27 +312,47 @@
 
   function runOne() {
     if (running) return;
-    running = true; lastAct = now(); dayState(); ST.attempt++;
+    running = true; lastAct = now(); dayState(); ranApi = false;
+    var list = [
+      ['beanSign', CFG.beanSign, doBeanSign],
+      ['beanTasks', CFG.beanTasks, doBeanTasks],
+      ['farmCollect', CFG.farmCollect, doFarmCollect],
+      ['farmFert', CFG.farmFert, doFarmFert],
+      ['phoneBill', CFG.phoneBill, doPhoneBill]
+    ];
     var chain = Promise.resolve({ ok: true });
-    if (CFG.beanSign) chain = chain.then(function (p) { return p && p.stop ? p : doBeanSign(); });
-    if (CFG.beanTasks) chain = chain.then(function (p) { return p && p.stop ? p : doBeanTasks(); });
-    if (CFG.farmCollect) chain = chain.then(function (p) { return p && p.stop ? p : doFarmCollect(); });
-    if (CFG.farmFert) chain = chain.then(function (p) { return p && p.stop ? p : doFarmFert(); });
-    if (CFG.phoneBill) chain = chain.then(function (p) { return p && p.stop ? p : doPhoneBill(); });
+    for (var i = 0; i < list.length; i++) {
+      (function (k, on, fn) {
+        chain = chain.then(function (p) {
+          if (p && p.stop) return p;
+          if (!on || taskCool(k) > now()) return p;
+          return fn();
+        });
+      })(list[i][0], list[i][1], list[i][2]);
+    }
     chain.then(function (p) {
+      if (ranApi) ST.attempt++;   /* 0 请求轮次不计入 dailyCap */
       if (p && p.ok) ST.success++; else ST.fail++;
     }).catch(function (e) { ST.fail++; log('runOne err ' + String(e).slice(0, 80)); })
       .then(function () { running = false; });
   }
 
+  function tplBrief() {
+    var f = [];
+    for (var i = 0; i < captured.length; i++) {
+      if (f.indexOf(captured[i].fid) < 0) f.push(captured[i].fid);
+    }
+    return 'tpl=' + captured.length + '[' + f.slice(-6).join(',') + ']';
+  }
+
   function tick() {
     dayState();
-    /* v1.2: 30s 低频心跳，只打日志不改任何状态；冷却/熔断时也能看出 act/ok/fail/cool */
+    /* v1.2: 30s 低频心跳，只打日志不改任何状态；v1.7 附真实签名模板诊断 */
     if (CFG.enabled && now() - lastUiAt >= 30000) {
       lastUiAt = now();
-      log('UI ' + window.__jdtsUI());
+      log('UI ' + window.__jdtsUI() + ' ' + tplBrief());
     }
-    if (!CFG.enabled || PUNISH_LOCK || COOL_UNTIL > now()) return;
+    if (!CFG.enabled || PUNISH_LOCK) return;
     if (now() - booted < 2000) return;   /* v1.2: 首轮缓冲 6s -> 2s，前台十秒内即可触发首轮 */
     if (!CFG.beanSign && !CFG.beanTasks && !CFG.farmCollect && !CFG.farmFert && !CFG.phoneBill) return;
     if (ST.attempt >= (CFG.dailyCap || 2)) return;
@@ -333,16 +383,17 @@
     } catch (e) { log('CFG err ' + String(e)); }
   };
   window.__jdtsManual = function () {
-    dayState(); COOL_UNTIL = 0; PUNISH_LOCK = false; lastAct = 0;
+    dayState(); COOL = {}; PUNISH_LOCK = false; lastAct = 0;
     runOne();
   };
   window.__jdtsClearCooldown = function () {
-    COOL_UNTIL = 0; COOL_REASON = ''; PUNISH_LOCK = false;
+    COOL = {}; COOL_REASON = ''; PUNISH_LOCK = false;
     log('COOLDOWN cleared manually');
   };
   window.__jdtsUI = function () {
     dayState();
-    var cool = COOL_UNTIL > now() ? Math.ceil((COOL_UNTIL - now()) / 60000) : 0;
+    var mc = maxCool();
+    var cool = mc.until > Math.floor(now() / 1000) ? Math.ceil((mc.until * 1000 - now()) / 60000) : 0;
     return 'EN=' + CFG.enabled + ' act=' + ST.attempt + '/' + CFG.dailyCap +
       ' ok=' + ST.success + ' fail=' + ST.fail + ' risk=' + ST.risk + ' cool=' + cool + 'm' +
       ' run=' + (running ? 1 : 0) + ' soft=' + ST.softRetry + '/' + SOFT_RETRY_MAX;
@@ -353,8 +404,9 @@
   };
   function taskState(k) {
     if (!CFG[k]) return 'off';
-    if (COOL_UNTIL > now()) return 'cool';
+    if (taskCool(k) > now() && !(LAST[k] && LAST[k].indexOf('等待') >= 0)) return 'cool';
     if (ST[k] >= 1) return (LAST[k] && LAST[k].indexOf('跳过') >= 0) ? 'skip' : 'done';
+    if (LAST[k] && LAST[k].indexOf('等待') >= 0) return 'skip';
     return 'pending';
   }
   function taskRows() {
@@ -383,13 +435,13 @@
                byType: { beanSign: ST.beanSign, beanTasks: ST.beanTasks,
                farmCollect: ST.farmCollect, farmFert: ST.farmFert, phoneBill: ST.phoneBill },
                zeroGain: 0, l2Explicit: 0 },
-      coolUntil: Math.floor(COOL_UNTIL / 1000),
-      coolReason: COOL_REASON,
+      coolUntil: maxCool().until,
+      coolReason: maxCool().reason || COOL_REASON,
       punishLock: PUNISH_LOCK,
       ui: window.__jdtsUI()
     };
     LOG = [];
     return JSON.stringify(out);
   };
-  log('JDTasks JS installed | host=' + location.hostname + ' | 保号优先, 总开关默认关');
+  log('JDTasks JS installed v1.7 | host=' + location.hostname + ' | 无签名0请求+独立冷却');
 })();
