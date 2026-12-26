@@ -22,7 +22,7 @@
 #import "JDTasks_JS.h"
 
 #define JDTS_PRE @"jdts_"
-#define JDTS_VER @"JDTasks v1.5 (iOS14.4) 京东保号任务 [修复v1.4启动闪退+主界面进度+设置子面板]"
+#define JDTS_VER @"JDTasks v1.6 (iOS14.4) 京东保号任务 [WebContent失效熔断+主界面进度+设置子面板]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void JDTSAdminJS(NSString *js);
@@ -703,9 +703,37 @@ static void JDTSRefreshConfig(void);
 #pragma mark - WebView hooks & pump
 
 static NSHashTable *jdtsWebs = nil;
+static NSMutableSet *jdtsDeadWebs = nil;  /* v1.6: 已失效 WKWebView 指针, 防 ScanWebs 反复重新注册 */
 static NSTimeInterval jdtsLastDiag = 0;   /* 诊断日志限频 */
 static NSTimeInterval jdtsLastDrainWarn = 0;
 static NSTimeInterval jdtsLastInjectLog = 0;
+static NSTimeInterval jdtsLastWebDeadLog = 0;
+
+/* v1.6: WebContent 进程终止后 WKWebView 永远无法 evaluateJavaScript,
+   识别致命错误并从注册表移除, 其余瞬时错误只限频记录, 不再每 2s 刷屏重复注入。 */
+static BOOL JDTSWebErrIsFatal(NSString *em) {
+  if (!em) return NO;
+  for (NSString *kw in @[@"网页内容过程已终止", @"失效", @"dealloc", @"Invalidated",
+                          @"terminated", @"终止", @"WKError"]) {
+    if ([em rangeOfString:kw options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+  }
+  return NO;
+}
+static BOOL JDTSIsDeadWeb(WKWebView *w) {
+  if (!w || !jdtsDeadWebs) return NO;
+  return [jdtsDeadWebs containsObject:[NSValue valueWithPointer:(__bridge const void *)w]];
+}
+static void JDTSDeadWeb(WKWebView *w, NSString *why) {
+  if (!w) return;
+  if (!jdtsDeadWebs) jdtsDeadWebs = [NSMutableSet set];
+  [jdtsDeadWebs addObject:[NSValue valueWithPointer:(__bridge const void *)w]];
+  @synchronized (jdtsWebs) { [jdtsWebs removeObject:w]; }
+  NSTimeInterval t = [[NSDate date] timeIntervalSince1970];
+  if (t - jdtsLastWebDeadLog >= 30) {
+    jdtsLastWebDeadLog = t;
+    [JDTSStore log:[NSString stringWithFormat:@"WEB_DEAD|%@", why ?: @"?"]];
+  }
+}
 
 /* 视图树兜底扫描：部分 TB 容器用 WKWebView 子类/非标准初始化，
    init swizzle 抓不到，直接从 window 树里找出来注册。 */
@@ -784,7 +812,7 @@ static void JDTSEnsureWindow(void) {
 }
 
 static void JDTSRegisterWeb(WKWebView *w) {
-  if (!w || !jdtsWebs) return;
+  if (!w || !jdtsWebs || JDTSIsDeadWeb(w)) return;
   @synchronized (jdtsWebs) { [jdtsWebs addObject:w]; }
 }
 
@@ -823,7 +851,9 @@ static void JDTSDrain(void) {
     @try {
       [w evaluateJavaScript:@"window.__jdtsDrain?window.__jdtsDrain():''" completionHandler:^(id ret, NSError *err) {
         if (err) {
-          JDTSDrainWarn([NSString stringWithFormat:@"evaluate err %@", err.localizedDescription ?: @"?"]);
+          NSString *em = err.localizedDescription ?: @"?";
+          if (JDTSWebErrIsFatal(em)) JDTSDeadWeb(w, em);
+          else JDTSDrainWarn([NSString stringWithFormat:@"evaluate err %@", em]);
           return;
         }
         /* 非 jd.com 或未注入 JS 的 WebView 会返回 ''，属正常现象，不再误报「非JSON字符串」。 */
@@ -853,15 +883,19 @@ static void JDTSPumpOnce(BOOL manual) {
   for (WKWebView *w in arr) {
     @try {
       [w evaluateJavaScript:@"window.__jdtsInstalled?1:0" completionHandler:^(id ret, NSError *err) {
-        if (err || ![ret respondsToSelector:@selector(boolValue)] || ![ret boolValue]) {
+        if (err) {
+          /* v1.6: WebContent 已终止时立即熔断, 不再每 2s 重复注入刷屏 */
+          NSString *em = err.localizedDescription ?: @"?";
+          if (JDTSWebErrIsFatal(em)) JDTSDeadWeb(w, em);
+          else JDTSDiag([NSString stringWithFormat:@"WEB_ERR|%@", em]);
+          return;
+        }
+        if (![ret respondsToSelector:@selector(boolValue)] || ![ret boolValue]) {
           @try { [w evaluateJavaScript:JDTS_JS completionHandler:^(id r2, NSError *e2) {
             if (e2) {
-              NSString *em = e2.localizedDescription ?: @"";
-              /* WKWebView已失效 = 页面销毁时的正常现象，忽略不刷屏 */
-              if ([em rangeOfString:@"失效"].location == NSNotFound &&
-                  [em rangeOfString:@"dealloc"].location == NSNotFound) {
-                [JDTSStore log:[NSString stringWithFormat:@"inject err %@", em]];
-              }
+              NSString *em = e2.localizedDescription ?: @"?";
+              if (JDTSWebErrIsFatal(em)) JDTSDeadWeb(w, em);
+              else JDTSDiag([NSString stringWithFormat:@"WEB_ERR|%@", em]);
             } else {
               NSTimeInterval it = [[NSDate date] timeIntervalSince1970];
               if (it - jdtsLastInjectLog >= 30) {
@@ -930,6 +964,7 @@ static void jdts_swizzle(Class cls, SEL orig, SEL alt) {
 __attribute__((constructor)) static void jdts_init(void) {
   @autoreleasepool {
     jdtsWebs = [NSHashTable weakObjectsHashTable];
+    jdtsDeadWebs = [NSMutableSet set];
     dispatch_async(dispatch_get_main_queue(), ^{
       JDTSEnsureWindow();
       jdts_swizzle([WKWebView class], @selector(initWithFrame:), @selector(jdts_initWithFrame:));

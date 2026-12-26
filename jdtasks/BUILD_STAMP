@@ -1,1 +1,1 @@
-JDTasks v1.5 2026-12-26 修复v1.4启动闪退(refresh数组字面量含nil)+UI异常兜底+清旧冷却残留
+JDTasks v1.6 2026-12-26 WebContent进程终止熔断(WEB_DEAD)+inject err限频+保留v1.5启动修复
