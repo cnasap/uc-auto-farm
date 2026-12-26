@@ -304,7 +304,7 @@ static BOOL qkafEnabled = YES;
 static BOOL qkafFarm = YES;
 static BOOL qkafCoin = YES;
 static BOOL qkPanelShown = NO;
-static BOOL qkSwDirty = YES;
+static BOOL qkSwDirty = NO;   /* v4.50: 只在用户点原生按钮时推开关，启动不再覆盖页面持久化状态 */
 static int qkJsEn = 1;
 static NSString *qkLastPanelText = @"";
 
@@ -2603,7 +2603,7 @@ static void QKPump(void) {
                 NSString *inst = parts.count ? parts[0] : @"0";
                 NSString *curUrl = parts.count > 1 ? parts[1] : @"";
                 if (parts.count > 2) { qkJsEn = [[parts objectAtIndex:2] intValue]; }
-                if (parts.count > 4) { NSString *fs = [parts objectAtIndex:3]; NSString *cs = [parts objectAtIndex:4]; if (![fs isEqualToString:@"x"]) { qkafFarm = [fs intValue]; qkafCoin = [cs intValue]; qkafFarmWant = qkafFarm; qkafEnabled = qkafFarm || qkafCoin; } }
+                if (parts.count > 4) { NSString *fs = [parts objectAtIndex:3]; NSString *cs = [parts objectAtIndex:4]; if (![fs isEqualToString:@"x"]) { qkafFarm = [fs intValue]; qkafCoin = [cs intValue]; qkafFarmWant = qkafFarm; qkafEnabled = qkafFarm || qkafCoin; { NSUserDefaults *ud2 = [NSUserDefaults standardUserDefaults]; [ud2 setBool:qkafFarm forKey:@"qkaf_en_farm"]; [ud2 setBool:qkafCoin forKey:@"qkaf_en_coin"]; [ud2 synchronize]; } } }
                 if ([curUrl rangeOfString:@"ucfarm/routes/farm"].location != NSNotFound) { qkLastFarmAt = [[NSDate date] timeIntervalSince1970]; qkAutoOpenN = 0; }
                 if (![curUrl hasPrefix:@"http"]) return;
                 if (qkSwDirty) { qkSwDirty = NO; [wv evaluateJavaScript:[NSString stringWithFormat:@"try{window.__qkafSetSwitch&&window.__qkafSetSwitch(%d,%d)}catch(e){}", qkafFarm ? 1 : 0, qkafCoin ? 1 : 0] completionHandler:nil]; }
