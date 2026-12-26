@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.36"
+#define UCAF_VER @"v4.37"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -651,7 +651,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.36';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.37';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -760,7 +760,7 @@ static NSString *QKInjectJS(void) {
     @"function lockOk(){try{var v=lsGet('ucaf_lock','');var pp=String(v).split('|');var id=pp[0],ts=parseInt(pp[1],10)||0;if(!id||id===_inst||Date.now()-ts>6000){lsSet('ucaf_lock',_inst+'|'+Date.now());return true;}return false;}catch(e){return true;}}\n"
     @"var _wpReq=null;\n"
     @"function getWp(){if(_wpReq){return _wpReq;}try{var arr=null;for(var k in window){if(k.indexOf('webpackChunk')===0){arr=window[k];break;}}if(arr&&arr.push){try{arr.push([['__qkafwp'],{},function(r){window.__qkafWpReq=r;}]);}catch(e){}if(window.__qkafWpReq){_wpReq=window.__qkafWpReq;P('WP ok');return _wpReq;}}}catch(e){P('WP err '+String(e).slice(0,60));}return null;}\n"
-    @"var _h5cache={};function h5scan(tag){try{var r=getWp();if(!r||!r.m){return null;}var ks=Object.keys(r.m);for(var i=0;i<ks.length;i++){var k=ks[i],src='';try{src=String(r.m[k]);}catch(e){continue;}if(src.indexOf(tag)>=0){try{var m=r(k);if(m){var ek='';try{ek=Object.keys(m).join(',');}catch(e){}P('H5SCAN '+tag+' -> '+k+' ex=['+ek+']');return m;}}catch(e){}}}P('H5SCAN '+tag+' notfound n='+ks.length);}catch(e){}return null;}function h5dump(){return;try{var r=getWp();if(!r||!r.m){return;}var ks=Object.keys(r.m);var hits=0;for(var i=0;i<ks.length;i++){var k=ks[i],src='';try{src=String(r.m[k]);}catch(e){continue;}var tags=['spam.sign','getUserInfo','ucParam','uc_param_str','withCredentials','requestId'];for(var j=0;j<tags.length;j++){var tg=tags[j];var at=src.indexOf(tg);if(at>=0){hits++;if(hits<=24){var ex='';try{var mm=r(k);ex=mm?Object.keys(mm).join(','):'';}catch(e){}P('H5DUMP k='+k+' tag='+tg+' ex=['+ex+'] src='+src.slice(Math.max(0,at-50),at+70).replace(/\\s+/g,' '));}break;}}}try{var kk=['17417','16854','46084'];for(var q=0;q<kk.length;q++){var kq=kk[q];if(r.m[kq]){var sq=String(r.m[kq]);P('H5MAP '+kq+' '+sq.slice(0,700).replace(/\\s+/g,' '));}}}catch(e){}P('H5DUMP total='+hits+' mods='+ks.length);}catch(e){P('H5DUMP err '+String(e).slice(0,80));}}function h5mod(id){try{var r=getWp();if(!r){return null;}if(id===7547&&!window.__qkafDumped){window.__qkafDumped=1;h5dump();}var m=null;try{m=r(id);}catch(e0){P('H5MOD r('+id+') throw '+String(e0).slice(0,60));}if(m){return m;}if(_h5cache[id]){return _h5cache[id];}var t=null;if(id===7417){t=h5scan('getUserInfo');if(!t){t=h5scan('uc_param_str');}}else if(id===7547){t=h5scan('spam.sign');if(!t){t=h5scan('jt');}}else if(id===5228){t=h5scan('.post=');if(!t){t=h5scan('XMLHttpRequest');}}if(t){_h5cache[id]=t;}return t;}catch(e){P('H5MOD '+id+' err '+String(e).slice(0,60));return null;}}\n"
+    @"var _h5cache={};var _h5miss={};function h5scan(tag){try{var r=getWp();if(!r||!r.m){return null;}var ks=Object.keys(r.m);for(var i=0;i<ks.length;i++){var k=ks[i],src='';try{src=String(r.m[k]);}catch(e){continue;}if(src.indexOf(tag)>=0){try{var m=r(k);if(m){var ek='';try{ek=Object.keys(m).join(',');}catch(e){}P('H5SCAN '+tag+' -> '+k+' ex=['+ek+']');return m;}}catch(e){}}}P('H5SCAN '+tag+' notfound n='+ks.length);}catch(e){}return null;}function h5dump(){return;try{var r=getWp();if(!r||!r.m){return;}var ks=Object.keys(r.m);var hits=0;for(var i=0;i<ks.length;i++){var k=ks[i],src='';try{src=String(r.m[k]);}catch(e){continue;}var tags=['spam.sign','getUserInfo','ucParam','uc_param_str','withCredentials','requestId'];for(var j=0;j<tags.length;j++){var tg=tags[j];var at=src.indexOf(tg);if(at>=0){hits++;if(hits<=24){var ex='';try{var mm=r(k);ex=mm?Object.keys(mm).join(','):'';}catch(e){}P('H5DUMP k='+k+' tag='+tg+' ex=['+ex+'] src='+src.slice(Math.max(0,at-50),at+70).replace(/\\s+/g,' '));}break;}}}try{var kk=['17417','16854','46084'];for(var q=0;q<kk.length;q++){var kq=kk[q];if(r.m[kq]){var sq=String(r.m[kq]);P('H5MAP '+kq+' '+sq.slice(0,700).replace(/\\s+/g,' '));}}}catch(e){}P('H5DUMP total='+hits+' mods='+ks.length);}catch(e){P('H5DUMP err '+String(e).slice(0,80));}}function h5mod(id){try{var r=getWp();if(!r){return null;}if(_h5miss[id]){return null;}if(id===7547&&!window.__qkafDumped){window.__qkafDumped=1;h5dump();}var m=null;try{m=r(id);}catch(e0){_h5miss[id]=1;}if(m){return m;}if(_h5cache[id]){return _h5cache[id];}var t=null;if(id===7417){t=h5scan('getUserInfo');if(!t){t=h5scan('uc_param_str');}}else if(id===7547){t=h5scan('spam.sign');if(!t){t=h5scan('jt');}}else if(id===5228){t=h5scan('.post=');if(!t){t=h5scan('XMLHttpRequest');}}if(t){_h5cache[id]=t;}return t;}catch(e){P('H5MOD '+id+' err '+String(e).slice(0,60));return null;}}\n"
     @"function h5ut(uc){var fu=qget('ut')||'';if(!fu){try{var m=/[?&]ut=([^&#]+)/.exec(location.href||'');if(m){fu=decodeURIComponent(m[1]);}}catch(e){}}try{if(uc&&typeof uc.Ve==='function'){return Promise.resolve(uc.Ve({params:'ut'})).then(function(d){var u='';try{u=decodeURIComponent((d&&d.ut)||'');}catch(e){u=(d&&d.ut)||'';}return u||fu;},function(e){P('h5ut Ve fail '+String(e).slice(0,60)+' useURL');return fu;});}}catch(e){P('h5ut ex '+String(e).slice(0,60));}P('h5ut fallback url len='+fu.length);return Promise.resolve(fu);}\n"
     @"\n"
     @"function ucGetUt(){return new Promise(function(resolve){var done=false;function fin(u){u=String(u||'');if(u&&u.length>20){window.__qkafUt=u;}else if(window.__qkafUt){u=window.__qkafUt;}if(!done){done=true;resolve(String(u||''));}}\n"
@@ -1774,7 +1774,10 @@ static NSString *QKInjectJS(void) {
     @"var n=0;\n"
     @"try{if(qkHookOne(h5mod(7547),'7547')){n++;}}catch(e){}\n"
     @"try{\n"
+    @" if((A.hookScans||0)>=2){return n>0;}\n"
+    @" A.hookScans=(A.hookScans||0)+1;\n"
     @" for(var i=7000;i<7620;i++){\n"
+    @"  if(_h5miss[i]){continue;}\n"
     @"  var ob=null;try{ob=h5mod(i);}catch(e){ob=null;}\n"
     @"  if(!ob||typeof ob!=='object'||ob.__qkHooked){continue;}\n"
     @"  var fa=(typeof ob.A==='function')?ob.A:null;\n"
@@ -2485,14 +2488,16 @@ if (0) {
 
 static NSTimeInterval qkLastFarmAt = 0;
 static NSTimeInterval qkAutoOpenAt = 0;
+static NSTimeInterval qkOffFarmAt = 0;
 static int qkAutoOpenN = 0;
 
 /* v4.12: 打开 App 停在首页时，自动把主 WebView 打开到农场页，确保静默任务能直接开跑 */
+/* v4.37: 判定改为“看得见的那个主 WebView 是否在农场页”，后台仍有农场页不再算数；
+   并识别 1688/淘宝的 punish、x5secdata 验证页，5 秒后就往回拉 */
 static void QKAutoFarmOpen(void) {
     if (!qkafEnabled || !qkafFarm) return;
     if (qkJsEn == 0) return;   /* 面板里已关闭，不再自动打开 */
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    if (now - qkLastFarmAt < 25.0) return;
     if (now - qkAutoOpenAt < 15.0) return;
     UIViewController *tv = QKTopVCAnyWindow(nil);
     NSString *cn = tv ? NSStringFromClass([tv class]) : @"";
@@ -2509,10 +2514,21 @@ static void QKAutoFarmOpen(void) {
     }
     if (!best) return;
     NSString *u = best.URL.absoluteString ?: @"";
-    if ([u rangeOfString:@"ucfarm/routes/farm"].location != NSNotFound) { qkLastFarmAt = now; qkAutoOpenN = 0; return; }
+    if ([u rangeOfString:@"ucfarm/routes/farm"].location != NSNotFound) {
+        qkLastFarmAt = now; qkOffFarmAt = 0; qkAutoOpenN = 0; return;
+    }
+    if (qkLastFarmAt <= 0) return;   /* 从没进过农场页，不抢用户正在看的页面 */
+    BOOL risky = ([u rangeOfString:@"punish"].location != NSNotFound
+                  || [u rangeOfString:@"x5secdata"].location != NSNotFound
+                  || [u rangeOfString:@"captcha"].location != NSNotFound
+                  || [u rangeOfString:@"/verify"].location != NSNotFound);
+    if (qkOffFarmAt <= 0) qkOffFarmAt = now;
+    NSTimeInterval wait = risky ? 5.0 : 12.0;
+    if (now - qkOffFarmAt < wait) return;
+    if (qkAutoOpenN >= 12) return;
     qkAutoOpenAt = now;
-    if (qkAutoOpenN >= 8) return;
     qkAutoOpenN++;
+    if (risky) QKLog([NSString stringWithFormat:@"AUTOOPEN 检测到验证/风控页(第%d次) -> 拉回农场页", qkAutoOpenN]);
     NSString *fu = @"https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site";
     QKLog([NSString stringWithFormat:@"AUTOOPEN farm #%d top=%@ from=%@", qkAutoOpenN, cn, (u.length > 70 ? [u substringToIndex:70] : u)]);
     NSURLRequest *rq = [NSURLRequest requestWithURL:[NSURL URLWithString:fu]];
