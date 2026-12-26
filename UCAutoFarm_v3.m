@@ -303,6 +303,7 @@ static UITextView *qkPanelText = nil;
 static BOOL qkafEnabled = YES;
 static BOOL qkafFarm = YES;
 static BOOL qkafCoin = YES;
+static int qkafFarmWant = -1;   /* v4.50 page-reported farm switch, -1 unknown */
 static BOOL qkPanelShown = NO;
 static BOOL qkSwDirty = NO;   /* v4.50: 只在用户点原生按钮时推开关，启动不再覆盖页面持久化状态 */
 static int qkJsEn = 1;
@@ -2541,7 +2542,6 @@ if (0) {
 }
 
 static NSTimeInterval qkLastFarmAt = 0;
-static int qkafFarmWant = -1;   /* v4.50 page-reported farm switch, -1 unknown */
 static NSTimeInterval qkAutoOpenAt = 0;
 static NSTimeInterval qkOffFarmAt = 0;
 static int qkAutoOpenN = 0;
