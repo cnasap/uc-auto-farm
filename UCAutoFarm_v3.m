@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.40"
+#define UCAF_VER @"v4.41"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -652,7 +652,7 @@ static NSString *QKInjectJS(void) {
     @"var WALLET_URL='https://broccoli.uc.cn/apps/Y3PLALKZ8/routes/farm-wallet?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=S%3Acustom%7CC%3Afull_screen%7COPT%3AIMMERSIVE%401&webCompassApp=true&compass_params=name%3Aucfarmwallet';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.40';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.41';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1027,11 +1027,12 @@ static NSString *QKInjectJS(void) {
     @"function quiCur(){try{var t=A.todo&&A.todo[A.tCur];return (A.phase==='complete'&&t)?t:null;}catch(e){return null;}}\n"
     @"function quiRw(t){try{var r=(t&&t.rewardItems&&t.rewardItems[0])||null;if(!r){return '';}return ' +'+(r.amount||0)+String(r.name||'肥料').slice(0,6);}catch(e){return '';}}\n"
     @"function quiProg(t){try{var d=t.dayTimes||{};return (d.progress||t.progress||0)+'/'+(d.target||t.target||0);}catch(e){return '-';}}\n"
-    @"function quiDone(){var n=0,tot=0;try{var a=A.allTasks||[];tot=a.length;for(var i=0;i<a.length;i++){if(Number(a[i].state)===2){n++;}}}catch(e){}return n+'/'+tot;}\n"
+    @"function taskDone(t){try{if(!t){return false;}var s=Number(t.state);if(s===2||s===7){return true;}var p=Number(t.progress||0),g=Number(t.target||0);if(g>0&&p>=g){return true;}var d=t.dayTimes||{};var dp=Number(d.progress||0),dg=Number(d.target||0);if(dg>0&&dp>=dg){return true;}return false;}catch(e){return false;}}\n"
+    @"function quiDone(){var n=0,tot=0;try{var a=A.allTasks||[];tot=a.length;for(var i=0;i<a.length;i++){if(taskDone(a[i])){n++;}}}catch(e){}return n+'/'+tot;}\n"
     @"function quiETA(){\n"
-    @" var leftN=0,passes=0;A.needManual=0;try{\n"
+    @" var leftN=0,passes=0;A.needManual=0;A.pendLeft=0;try{\n"
     @"  var a=A.allTasks||[];\n"
-    @"  for(var i=0;i<a.length;i++){var t=a[i];if(!t){continue;}if(Number(t.state)===2){continue;}\n"
+    @"  for(var i=0;i<a.length;i++){var t=a[i];if(!t){continue;}if(taskDone(t)){continue;}A.pendLeft=(A.pendLeft||0)+1;\n"
     @"   if(A.skipIds&&A.skipIds[t.id]){continue;}\n"
     @"   if(A.dead&&A.dead[t.id]){continue;}\n"
     @"   if(taskOffed(t.id)){continue;}\n"
@@ -1211,7 +1212,7 @@ static NSString *QKInjectJS(void) {
     @"else if(t.state===0){if(t.event!=='store'&&!(A.skipIds&&A.skipIds[t.id])&&!taskOffed(t.id)){if(/progressive/i.test(String(t.event||''))||(t.dayTimes&&t.dayTimes.target>=100)){A._late=(A._late||[]);A._late.push(t);}else{todo.push(t);}}}}if(A._late&&A._late.length){todo=todo.concat(A._late);A._late=[];}\n"
     @"var ss=[];for(var k in st){ss.push(k+':'+st[k]);}\n"
     @"P('TASKS n='+vs.length+' states='+ss.join(',')+' todo='+todo.length+' claim='+claim.length+' round='+(A.cycle||0)+' skipped='+((A.skipped&&A.skipped.length)||0));\n"
-    @"if(todo.length===0&&claim.length===0){P('TASKS no more todo/claim, skipped='+JSON.stringify((A.skipped||[]).map(function(x){return x.n;})).slice(0,180));var un=[];for(var ui2=0;ui2<vs.length;ui2++){var tv=vs[ui2];if(tv.state!==2&&tv.state!==1){un.push(tv.id+':'+String(tv.name||'').slice(0,16)+':s'+tv.state+':'+String(tv.event||'').slice(0,18)+':'+(tv.progress||0)+'/'+(tv.target||0));}}P('TASKS unfinished :: '+un.slice(0,20).join(' | '));}\n"
+    @"if(todo.length===0&&claim.length===0){P('TASKS no more todo/claim, skipped='+JSON.stringify((A.skipped||[]).map(function(x){return x.n;})).slice(0,180));var un=[];for(var ui2=0;ui2<vs.length;ui2++){var tv=vs[ui2];if(taskDone(tv)){continue;}if(Number(tv.state)===1){continue;}un.push(tv.id+':'+String(tv.name||'').slice(0,16)+':s'+tv.state+':'+String(tv.event||'').slice(0,18)+':'+(tv.progress||0)+'/'+(tv.target||0));}P('TASKS unfinished :: '+un.slice(0,20).join(' | '));P('任务扫描完成: 共'+vs.length+'个，已完成'+((function(){var n=0;for(var z2=0;z2<vs.length;z2++){if(taskDone(vs[z2])){n++;}}return n;})())+'个，真正未完成'+(un.length)+'个');}\n"
     @"A.allTasks=vs;A.uiTasks=ui;\n"
     @"for(var q=0;q<todo.length&&q<40;q++){P('T0['+q+'] id='+todo[q].id+' ev='+todo[q].event+' '+String(todo[q].name||'').slice(0,18)+' p='+todo[q].progress+'/'+todo[q].target);}\n"
     @"for(var q2=0;q2<claim.length;q2++){setClaimable(claim[q2]);}\n"
