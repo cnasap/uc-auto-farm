@@ -306,6 +306,8 @@ static BOOL qkafCoin = YES;
 static BOOL qkPanelShown = NO;
 static NSString *qkLastPanelText = @"";
 
+static UIViewController *QKTopVCAnyWindow(UIWindow **outWin);
+
 @interface QKFloatCtl : NSObject
 + (instancetype)shared;
 - (void)refreshBtn;
