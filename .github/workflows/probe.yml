@@ -1,0 +1,15 @@
+name: probe-runner
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/probe.yml'
+jobs:
+  u:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hello-ubuntu
+  m:
+    runs-on: macos-14
+    steps:
+      - run: sw_vers && xcrun --sdk iphoneos --show-sdk-path
