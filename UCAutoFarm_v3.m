@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.38"
+#define UCAF_VER @"v4.39"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -651,7 +651,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.38';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.39';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
@@ -1097,13 +1097,14 @@ static NSString *QKInjectJS(void) {
     @"   var _emc=Object.keys(awdEmptyMap()).length;\n"
     @"   if(_emc){h+='<div style=\"color:#999;margin-bottom:2px\">回传型待手动: '+_emc+' 个（领奖为空，今日已封不重试）</div>';}\n"
     @"   h+='<div style=\"color:#7f8;margin-bottom:5px\">本次已做: 任务 '+(A.compOk||0)+'  领奖 +'+((A.farmGain||0))+'  剩余施肥 '+(A.left>=0?A.left:'-')+'</div>';\n"
-    @"   h+='<div style=\"color:#888;margin-bottom:2px\">实时日志</div>';\n"
+    @"   h+='<div style=\"color:#888;margin-bottom:2px\">实时日志（最新在最上面）</div>';\n"
     @"   var raw=window.__qkafUiLog||[],lines=[];\n"
-    @"   for(var z=raw.length-1;z>=0&&lines.length<12;z--){var qq=quiNice(raw[z]);if(qq){lines.unshift(qq);}}\n"
-    @"   h+='<div style=\"background:#000;border-radius:7px;padding:5px;height:132px;overflow:auto;color:#9d9;font:10px/1.45 -apple-system;white-space:pre-wrap\">';\n"
+    @"   for(var z=raw.length-1;z>=0&&lines.length<14;z--){var qq=quiNice(raw[z]);if(qq){lines.push(qq);}}\n"
+    @"   h+='<div id=\"__qkafLogBox\" style=\"background:#000;border-radius:7px;padding:5px;height:132px;overflow:auto;color:#9d9;font:10px/1.45 -apple-system;white-space:pre-wrap\">';\n"
     @"   for(var i=0;i<lines.length;i++){h+=String(lines[i]).replace(/[<>&]/g,'')+'\\n';}\n"
     @"   if(!lines.length){h+='<span style=\"color:#666\">等待任务日志…</span>';}\n"
     @"   h+='</div>';\n"
+    @"   setTimeout(function(){try{var b=document.getElementById('__qkafLogBox');if(b){b.scrollTop=0;}}catch(e){}},0);\n"
     @" }else{\n"
     @"   h+='<div style=\"display:flex;gap:6px;margin-bottom:6px\">'+quiBtn('提现·农场 '+(wdOn('farm')?'开':'关'),wdOn('farm'),\"__qkQuiWd('farm')\",1)+quiBtn('提现·元宝 '+(wdOn('coin')?'开':'关'),wdOn('coin'),\"__qkQuiWd('coin')\",1)+'</div>';\n"
     @"   h+='<div style=\"display:flex;gap:6px;margin-bottom:8px\">'+quiBtn('跑满日上限 '+(fullOn()?'开':'关'),fullOn(),\"__qkQuiFull()\",1)+'<span style=\"flex:1;color:#777;font-size:10px;padding:4px\">开=打到当日上限(慢速3-5s)</span></div>';\n"
