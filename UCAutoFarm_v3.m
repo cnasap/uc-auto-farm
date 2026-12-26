@@ -27,7 +27,7 @@
 // v2.5  请求体按H5源码补 salt + 去掉多余字段；URL 加 fve；新增 H5 自身 XHR/fetch 请求嗅探(H5X/H5F)与 MYBODY 日志；UTRAW 全量日志；任务失败自动进任务页(visit)；悬浮开关+任务列表面板+重跑
 
 #import <Foundation/Foundation.h>
-#define UCAF_VER @"v4.12"
+#define UCAF_VER @"v4.13"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -310,6 +310,7 @@ static NSString *qkLastPanelText = @"";
 + (instancetype)shared;
 - (void)refreshBtn;
 - (void)refreshPanel;
+- (void)onSettings;
 @end
 
 @implementation QKFloatCtl
@@ -370,6 +371,90 @@ static NSString *qkLastPanelText = @"";
     [self pushEnabled];
     [self evalAll:@"window.__qkafReset&&window.__qkafReset()"];
     [self refreshPanel];
+}
+- (WKWebView *)bestWV {
+    UIWindow *kw = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) { if (w.isKeyWindow && w.windowLevel < 50) { kw = w; break; } }
+    if (!kw) { for (UIWindow *w in [UIApplication sharedApplication].windows) { if (w.windowLevel < 50) { kw = w; break; } } }
+    WKWebView *best = nil;
+    if (kw) {
+        for (WKWebView *wv in [qkWebViews allObjects]) {
+            if (!wv.window || wv.hidden || wv.window != kw) continue;
+            CGPoint c = [wv convertPoint:CGPointMake(wv.bounds.size.width/2.0, wv.bounds.size.height/2.0) toView:kw];
+            UIView *hit = [kw hitTest:c withEvent:nil];
+            if (hit && [hit isDescendantOfView:wv]) { best = wv; break; }
+        }
+    }
+    if (!best) { for (WKWebView *wv in [qkWebViews allObjects]) { if (wv.window && !wv.hidden && wv.window == kw) { best = wv; break; } } }
+    return best;
+}
+- (void)setLS:(NSString *)k v:(NSString *)v {
+    [self evalAll:[NSString stringWithFormat:@"try{localStorage.setItem('%@','%@')}catch(e){}", k, v]];
+}
+- (void)reSettings {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self onSettings]; });
+}
+- (void)onSettings {
+    WKWebView *wv = [self bestWV];
+    if (!wv) { QKLog(@"SET no webview"); return; }
+    NSString *q = @"(function(){try{var ts=(A.allTasks||[]).map(function(t){return {id:String(t.id),n:String(t.name||'').slice(0,10)};});return JSON.stringify({farm:(window.__qkafFarm!==0),coin:(window.__qkafCoin!==0),wdf:lsGet('ucaf_wd_farm','1')==='1',wdc:lsGet('ucaf_wd_coin','1')==='1',full:lsGet('ucaf_full','0')==='1',tasks:ts,off:taskOffList()});}catch(e){return '';}})()";
+    [wv evaluateJavaScript:q completionHandler:^(id r, NSError *e) {
+        NSDictionary *d = nil;
+        if ([r isKindOfClass:[NSString class]] && [(NSString *)r length] > 2) {
+            id o = [NSJSONSerialization JSONObjectWithData:[(NSString *)r dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+            if ([o isKindOfClass:[NSDictionary class]]) d = o;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ [self presentSettings:d]; });
+    }];
+}
+- (void)presentSettings:(NSDictionary *)d {
+    UIViewController *top = QKTopVCAnyWindow(nil);
+    if (!top || top.presentedViewController) return;
+    BOOL farm = d ? [[d objectForKey:@"farm"] boolValue] : qkafFarm;
+    BOOL coin = d ? [[d objectForKey:@"coin"] boolValue] : qkafCoin;
+    BOOL wdf  = d ? [[d objectForKey:@"wdf"] boolValue] : YES;
+    BOOL wdc  = d ? [[d objectForKey:@"wdc"] boolValue] : YES;
+    BOOL full = d ? [[d objectForKey:@"full"] boolValue] : NO;
+    NSString *msg = [NSString stringWithFormat:@"农场 %@  元宝 %@\n提现·农场 %@  提现·元宝 %@\n跑满日上限 %@",
+                     farm?@"开":@"关", coin?@"开":@"关", wdf?@"开":@"关", wdc?@"开":@"关", full?@"开":@"关"];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"UCAutoFarm 设置" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) ws = self;
+    [ac addAction:[UIAlertAction actionWithTitle:(farm?@"关农场":@"开农场") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [ws onTap]; [ws reSettings]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:(coin?@"关元宝":@"开元宝") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [ws onTap2]; [ws reSettings]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:(wdf?@"关提现·农场":@"开提现·农场") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [ws setLS:@"ucaf_wd_farm" v:(wdf?@"0":@"1")]; [ws reSettings]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:(wdc?@"关提现·元宝":@"开提现·元宝") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [ws setLS:@"ucaf_wd_coin" v:(wdc?@"0":@"1")]; [ws reSettings]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:(full?@"关跑满":@"开跑满") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [ws setLS:@"ucaf_full" v:(full?@"0":@"1")]; [ws reSettings]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"任务开关" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [ws presentTasks:d]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [top presentViewController:ac animated:YES completion:nil];
+    QKLog([NSString stringWithFormat:@"SET panel farm=%d coin=%d full=%d", farm, coin, full]);
+}
+- (void)presentTasks:(NSDictionary *)d {
+    UIViewController *top = QKTopVCAnyWindow(nil);
+    if (!top || top.presentedViewController) return;
+    NSArray *ts = [d objectForKey:@"tasks"];
+    NSDictionary *off = [d objectForKey:@"off"];
+    if (![ts isKindOfClass:[NSArray class]] || !ts.count) { QKLog(@"SET no task list yet"); return; }
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"任务开关（点一下切换）" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) ws = self;
+    NSUInteger n = MIN(ts.count, 22);
+    for (NSUInteger i = 0; i < n; i++) {
+        NSDictionary *t = [ts objectAtIndex:i];
+        NSString *tid = [t objectForKey:@"id"];
+        NSString *nm = [t objectForKey:@"n"];
+        BOOL isOff = off && [[off objectForKey:tid] boolValue];
+        NSString *title = [NSString stringWithFormat:@"%@ %@", isOff?@"✗":@"✓", nm];
+        [ac addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            BOOL nowOff = !isOff;
+            [ws setLS:@"ucaf_taskoff" v:@""];
+            NSString *js = [NSString stringWithFormat:@"try{var o=taskOffList();if(%d){o['%@']=1;}else{delete o['%@'];}localStorage.setItem('ucaf_taskoff',JSON.stringify(o));}catch(e){}", nowOff?1:0, tid, tid];
+            [ws evalAll:js];
+            QKLog([NSString stringWithFormat:@"SET task %@ -> %@", tid, nowOff?@"OFF":@"ON"]);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [ws presentTasks:d]; });
+        }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [top presentViewController:ac animated:YES completion:nil];
 }
 - (void)onPan:(UIPanGestureRecognizer *)g {
     if (!qkFloatWin) return;
@@ -507,6 +592,16 @@ static void QKEnsureFloatWindow(void) {
     [cl addTarget:[QKFloatCtl shared] action:@selector(onClose) forControlEvents:UIControlEventTouchUpInside];
     [pv addSubview:cl];
 
+    UIButton *st = [UIButton buttonWithType:UIButtonTypeCustom];
+    st.frame = CGRectMake(pwW - 8 - 64 - 72, pwH - 36, 68, 28);
+    st.layer.cornerRadius = 6; st.layer.masksToBounds = YES;
+    st.backgroundColor = [UIColor colorWithRed:0.9 green:0.45 blue:0.1 alpha:0.95];
+    st.titleLabel.font = [UIFont systemFontOfSize:12];
+    [st setTitle:@"设置" forState:UIControlStateNormal];
+    [st setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [st addTarget:[QKFloatCtl shared] action:@selector(onSettings) forControlEvents:UIControlEventTouchUpInside];
+    [pv addSubview:st];
+
     pw.hidden = YES;
     qkPanelWin = pw;
     [[QKFloatCtl shared] refreshBtn];
@@ -549,7 +644,7 @@ static NSString *QKInjectJS(void) {
     @"var SALT='sy5th908xb9bmgiz2ssy0cykzezkq1jf';\n"
     @"var FARM_URL='https://broccoli.uc.cn/apps/ucfarm/routes/farm?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&entry=main_site';\n"
     @"var COIN_URL='https://b.quark.cn/apps/qk_rewards_center/routes/home?uc_param_str=dnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmtkp&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ATOOLBAR_STYLE%400%7COPT%3AW_PAGE_REFRESH%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ANIGHT_MODE_MASK%400%7COPT%3AW_ENTER_ANI%401%7COPT%3Aqk_long_clk%400';\n"
-    @"var VER='v4.12';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
+    @"var VER='v4.13';var A={busy:0,busyAt:0,phase:'boot',tick:0,left:-1,happy:-1,cost:-1,waterOk:0,waterFail:0,signOk:0,signFail:0,claimOk:0,claimFail:0,compOk:0,compFail:0,last:0,todo:[],claim:[],allTasks:[],uiTasks:[],uiMsg:'',tCur:0,cCur:0,kpsSrc:'',kpsLogged:0,diagDone:0,sigLogged:0,utVarLogged:-1,signVar:0,visitBusy:0,bootLogged:0};\n"
     @"A.adCnt={};A.adProg={};\n"
     @"A.coin={boot:0,done:0,step:0,last:0,start:0,busy:0,busyAt:0,tasks:[],ti:0,rep:{},api:null};\n"
     @"A.t0=Date.now();A.phaseAt=Date.now();A.waterTarget=A.waterTarget||2;A.waterThisRound=0;A.waterAll=0;\n"
