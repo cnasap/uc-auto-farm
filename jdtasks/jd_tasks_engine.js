@@ -13,6 +13,10 @@
  *   6. v1.7: 全线取消无签名明文 api 兜底(实测 signBeanIndex DG-9999 / signBeanAct S109
  *      均由 appid=ld 无 h5st 明文通道触发), 无真实签名模板一律 0 请求;
  *      每项任务独立冷却, 单项限流不再冻结其它任务; 观测页面真实签到响应, 0 请求记录完成。
+ *   7. v1.8: 对齐青龙 jd_fruit_new.js / jd_XinFarm_water.js 的新东东农场玩法:
+ *      农场集水滴 + 农场浇水两项默认启用, 仅重放东东农场页面真实带 h5st 的签名请求
+ *      (GET/POST 原样), 观测 farm_home/taskInitForFarm 响应统计水滴与浇水次数;
+ *      每项每日限额、8s 间隔、命中风控即停, 无模板 0 请求。
  */
 (function () {
   if (window.__jdtsInstalled) return;
@@ -21,13 +25,14 @@
 
   var CFG = {
     enabled: false, beanSign: true, beanTasks: true,
-    farmCollect: false, farmFert: false, phoneBill: false,
+    farmCollect: true, farmWater: true, phoneBill: false,
     interval: 8, dailyCap: 2, typeCap: 10
   };
   var LOG = [];
   var ST = { date: '', attempt: 0, success: 0, fail: 0, risk: 0, softRetry: 0,
-             beanSign: 0, beanTasks: 0, farmCollect: 0, farmFert: 0, phoneBill: 0,
+             beanSign: 0, beanTasks: 0, farmCollect: 0, farmWater: 0, phoneBill: 0,
              doneSub: 0, skipped: 0 };
+  var FARM_STATE = { energy: -1, waterTimes: -1, at: 0 };
   var LAST = {};   /* v1.4: 每项任务最近一次状态说明, 供主面板展示 */
   var SOFT_RISK_RE = /S109|人数较多/i;   /* v1.3: 签到高峰软限流, 非黑号/封禁 */
   var SOFT_COOL_MIN = 60;                /* 短冷却 60 分钟 */
@@ -73,36 +78,72 @@
     var d = today();
       if (ST.date !== d) {
         ST.date = d; ST.attempt = 0; ST.success = 0; ST.fail = 0; ST.risk = 0; ST.softRetry = 0;
-        ST.beanSign = 0; ST.beanTasks = 0; ST.farmCollect = 0; ST.farmFert = 0; ST.phoneBill = 0;
-        ST.doneSub = 0; ST.skipped = 0; LAST = {};
+        ST.beanSign = 0; ST.beanTasks = 0; ST.farmCollect = 0; ST.farmWater = 0; ST.phoneBill = 0;
+        ST.doneSub = 0; ST.skipped = 0; LAST = {}; FARM_STATE = { energy: -1, waterTimes: -1, at: 0 };
       }
     return d;
   }
+  /* v1.8: 新东东农场 functionId 识别 + 页面真实响应状态观测(0 额外请求) */
+  var FARM_RE = /farm|water|goal|rain|award|harvest|signforfarm/i;
+  function isFarmFid(fid) { return FARM_RE.test(fid || ''); }
+  var lastFarmTplLog = 0, lastFarmStateLog = 0;
+  function noteCapture(fid) {
+    if (!isFarmFid(fid)) return;
+    var t = now();
+    if (t - lastFarmTplLog >= 10000) {
+      lastFarmTplLog = t;
+      log('FARM_TPL|' + fid + '|页面真实签名模板已捕获');
+    }
+  }
+  function observeFarmText(txt, fid) {
+    if (!isFarmFid(fid)) return;
+    var j = parseRes(txt), d = j && (j.data || j.result) || {};
+    var e = d.totalEnergy != null ? d.totalEnergy : (d.farmUserPro && d.farmUserPro.totalEnergy);
+    var w = d.totalWaterTaskTimes != null ? d.totalWaterTaskTimes :
+            (d.farmTask && d.farmTask.totalWaterTaskInit && d.farmTask.totalWaterTaskInit.totalWaterTaskTimes);
+    if (e == null && w == null) return;
+    if (e != null) FARM_STATE.energy = Number(e);
+    if (w != null) FARM_STATE.waterTimes = Number(w);
+    FARM_STATE.at = now();
+    if (now() - lastFarmStateLog >= 30000) {
+      lastFarmStateLog = now();
+      log('FARM_STATE|水滴=' + FARM_STATE.energy + 'g|今日浇水=' + FARM_STATE.waterTimes + '次');
+    }
+  }
+
   /* 记录页面真实请求模板(含 h5st 签名), 供农场/话费页内安全复用 */
   function hookTemplates() {
     var of = window.fetch;
     rawFetch = of;
     if (of && !of.__jdtsHooked) {
       window.fetch = function (input, init) {
+        var u = typeof input === 'string' ? input : (input && input.url) || '';
         try {
-          var u = typeof input === 'string' ? input : (input && input.url) || '';
-          if (u.indexOf('api.m.jd.com') >= 0 && captured.length < 40) {
+          if (u.indexOf('api.m.jd.com') >= 0 && captured.length < 60) {
             var fid = (u.match(/functionId=([^&]+)/) || [])[1] || '';
-            if (fid) captured.push({ url: u, method: (init && init.method) || 'GET',
-                                     body: (init && init.body) || '', fid: fid, t: now() });
+            if (fid) {
+              captured.push({ url: u, method: (init && init.method) || 'GET',
+                              body: (init && init.body) || '', fid: fid, t: now() });
+              noteCapture(fid);
+            }
           }
         } catch (e) {}
         var res = of.apply(this, arguments);
-        /* v1.7: 观测页面自发签到请求的成功响应, 0 额外请求记录完成 */
+        /* v1.7/1.8: 观测页面自发签到/农场响应, 0 额外请求记录状态 */
         try {
-          if (res && typeof res.then === 'function' && u.indexOf('signBeanAct') >= 0) {
+          if (res && typeof res.then === 'function' &&
+              (u.indexOf('signBeanAct') >= 0 || isFarmFid((u.match(/functionId=([^&]+)/) || [])[1] || ''))) {
+            var fid0 = (u.match(/functionId=([^&]+)/) || [])[1] || '';
             res.then(function (r) {
-              if (r && typeof r.clone === 'function' && ST.beanSign < 1) {
+              if (r && typeof r.clone === 'function') {
                 return r.clone().text().then(function (t) {
-                  var jj = parseRes(t), cc = String(jj && (jj.errorCode != null ? jj.errorCode : '') || '');
-                  if (cc === '0' || cc === '200' || /success/i.test(cc)) {
-                    ST.beanSign = 1; LAST.beanSign = '已完成(页面真实签到)';
-                    log('页面真实签到完成, 插件 0 请求');
+                  observeFarmText(t, fid0);
+                  if (fid0.indexOf('signBeanAct') >= 0 && ST.beanSign < 1) {
+                    var jj = parseRes(t), cc = String(jj && (jj.errorCode != null ? jj.errorCode : '') || '');
+                    if (cc === '0' || cc === '200' || /success/i.test(cc)) {
+                      ST.beanSign = 1; LAST.beanSign = '已完成(页面真实签到)';
+                      log('页面真实签到完成, 插件 0 请求');
+                    }
                   }
                 });
               }
@@ -124,23 +165,29 @@
         XMLHttpRequest.prototype.send = function (b) {
           try {
             var u = this.__jdtsUrl || '';
-            if (u.indexOf('api.m.jd.com') >= 0 && captured.length < 40) {
+            if (u.indexOf('api.m.jd.com') >= 0 && captured.length < 60) {
               var fid = (u.match(/functionId=([^&]+)/) || [])[1] || '';
-              if (fid) captured.push({ url: u, method: this.__jdtsMethod || 'GET',
-                                       body: b || '', fid: fid, t: now() });
+              if (fid) {
+                captured.push({ url: u, method: this.__jdtsMethod || 'GET',
+                                body: b || '', fid: fid, t: now() });
+                noteCapture(fid);
+              }
             }
           } catch (e) {}
-          /* v1.7: XHR 通道同样观测页面真实签到完成 */
+          /* v1.7/1.8: XHR 通道同样观测页面真实签到/农场状态 */
           try {
-            if (u.indexOf('signBeanAct') >= 0) {
+            var fid1 = (u.match(/functionId=([^&]+)/) || [])[1] || '';
+            if (u.indexOf('signBeanAct') >= 0 || isFarmFid(fid1)) {
               var self = this;
               this.addEventListener('load', function () {
                 try {
-                  if (ST.beanSign >= 1) return;
-                  var jj = parseRes(self.responseText), cc = String(jj && (jj.errorCode != null ? jj.errorCode : '') || '');
-                  if (cc === '0' || cc === '200' || /success/i.test(cc)) {
-                    ST.beanSign = 1; LAST.beanSign = '已完成(页面真实签到)';
-                    log('页面真实签到完成, 插件 0 请求');
+                  observeFarmText(self.responseText, fid1);
+                  if (fid1.indexOf('signBeanAct') >= 0 && ST.beanSign < 1) {
+                    var jj = parseRes(self.responseText), cc = String(jj && (jj.errorCode != null ? jj.errorCode : '') || '');
+                    if (cc === '0' || cc === '200' || /success/i.test(cc)) {
+                      ST.beanSign = 1; LAST.beanSign = '已完成(页面真实签到)';
+                      log('页面真实签到完成, 插件 0 请求');
+                    }
                   }
                 } catch (e) {}
               });
@@ -275,11 +322,11 @@
     });
   }
 
-  /* 农场/话费: 只复用当前页面真实捕获到的请求模板, 不伪造 h5st */
+  /* 农场/话费: 只复用当前页面真实捕获到的带 h5st 签名模板(GET/POST 原样), 不伪造签名 */
   function replayTemplate(kind, pattern, stKey) {
     if (ST[stKey] >= 1) { log(kind + ': 今日已执行, 跳过'); return Promise.resolve({ ok: true }); }
     var valid = captured.filter(function (c) {
-      return pattern.test(c.fid) && (now() - c.t < 600000) && /^GET$/i.test(c.method) &&
+      return pattern.test(c.fid) && (now() - c.t < 600000) &&
              (c.url.indexOf('h5st=') >= 0 || String(c.body || '').indexOf('h5st') >= 0);
     });
     if (!valid.length) {
@@ -289,22 +336,26 @@
       return Promise.resolve({ ok: true, skipped: true });
     }
     var tpl = valid[valid.length - 1];
+    var opt = { method: tpl.method || 'GET', credentials: 'include', mode: 'cors',
+                headers: { 'Accept': '*/*', 'Referer': 'https://h5.m.jd.com/' } };
+    if (/^POST$/i.test(opt.method) && tpl.body) opt.body = tpl.body;
     ranApi = true;
-    return rf(tpl.url, { method: 'GET', credentials: 'include', mode: 'cors' })
-      .then(function (r) { return r.text(); }).then(function (t) {
-        try { var j = parseRes(t); if (handleRes(j, kind, stKey)) return { ok: false, stop: true }; } catch (e) {}
-        ST[stKey] = 1;
-        LAST[stKey] = '已完成';
-        log(kind + ' OK: 复用页面真实模板 ' + tpl.fid);
-        return { ok: true };
-      }).catch(function (e) { return { ok: false }; });
+    return rf(tpl.url, opt).then(function (r) { return r.text(); }).then(function (t) {
+      try { var j = parseRes(t); if (handleRes(j, kind, stKey)) return { ok: false, stop: true }; } catch (e) {}
+      ST[stKey] = 1;
+      LAST[stKey] = '已完成';
+      observeFarmText(t, tpl.fid);
+      log(kind + ' OK: 复用页面真实模板 ' + tpl.fid);
+      return { ok: true };
+    }).catch(function (e) { return { ok: false }; });
   }
   function doFarmCollect() {
-    return replayTemplate('农场集肥料', /fertil|collect|farm|harvest|water/i, 'farmCollect');
+    /* 新东东农场集水滴: 签到/任务领水/红包雨/任务领奖, 仅重放页面真实签名请求 */
+    return replayTemplate('农场集水滴', /gotWaterGoalTask|farm_task_receive_award|farm_rain_reward|farm_sign|signForFarm|collectWater|waterTask/i, 'farmCollect');
   }
-  function doFarmFert() {
-    /* 施肥是写动作, 只复用明确 fertilize/apply 模板且仅 1 次, 默认关 */
-    return replayTemplate('农场施肥', /fertiliz|applyfertil|usefertil/i, 'farmFert');
+  function doFarmWater() {
+    /* 新东东农场浇水: 仅重放页面真实 waterGoodForFarm 模板, 每日 1 次 */
+    return replayTemplate('农场浇水', /waterGoodForFarm|waterGood/i, 'farmWater');
   }
   function doPhoneBill() {
     return replayTemplate('话费任务', /dwapp|charge|phonebill|exchange/i, 'phoneBill');
@@ -317,7 +368,7 @@
       ['beanSign', CFG.beanSign, doBeanSign],
       ['beanTasks', CFG.beanTasks, doBeanTasks],
       ['farmCollect', CFG.farmCollect, doFarmCollect],
-      ['farmFert', CFG.farmFert, doFarmFert],
+      ['farmWater', CFG.farmWater, doFarmWater],
       ['phoneBill', CFG.phoneBill, doPhoneBill]
     ];
     var chain = Promise.resolve({ ok: true });
@@ -350,11 +401,12 @@
     /* v1.2: 30s 低频心跳，只打日志不改任何状态；v1.7 附真实签名模板诊断 */
     if (CFG.enabled && now() - lastUiAt >= 30000) {
       lastUiAt = now();
-      log('UI ' + window.__jdtsUI() + ' ' + tplBrief());
+      log('UI ' + window.__jdtsUI() + ' ' + tplBrief() +
+          (FARM_STATE.energy >= 0 ? ' 水滴=' + FARM_STATE.energy + 'g 浇水=' + FARM_STATE.waterTimes + '次' : ''));
     }
     if (!CFG.enabled || PUNISH_LOCK) return;
     if (now() - booted < 2000) return;   /* v1.2: 首轮缓冲 6s -> 2s，前台十秒内即可触发首轮 */
-    if (!CFG.beanSign && !CFG.beanTasks && !CFG.farmCollect && !CFG.farmFert && !CFG.phoneBill) return;
+    if (!CFG.beanSign && !CFG.beanTasks && !CFG.farmCollect && !CFG.farmWater && !CFG.phoneBill) return;
     if (ST.attempt >= (CFG.dailyCap || 2)) return;
     if (now() - lastAct < (CFG.interval + rand(0, 6)) * 1000) return;
     runOne();
@@ -400,7 +452,7 @@
   };
   var TASK_NAMES = {
     beanSign: '京豆每日签到', beanTasks: '京豆任务扫描',
-    farmCollect: '农场集肥料', farmFert: '农场施肥', phoneBill: '话费任务'
+    farmCollect: '农场集水滴', farmWater: '农场浇水', phoneBill: '话费任务'
   };
   function taskState(k) {
     if (!CFG[k]) return 'off';
@@ -433,7 +485,7 @@
                l1: 0, l2: 0, l3: COOL_REASON ? 1 : 0, feedToday: ST.beanSign + ST.beanTasks,
                feedTotal: 0, byState: byState,
                byType: { beanSign: ST.beanSign, beanTasks: ST.beanTasks,
-               farmCollect: ST.farmCollect, farmFert: ST.farmFert, phoneBill: ST.phoneBill },
+               farmCollect: ST.farmCollect, farmWater: ST.farmWater, phoneBill: ST.phoneBill },
                zeroGain: 0, l2Explicit: 0 },
       coolUntil: maxCool().until,
       coolReason: maxCool().reason || COOL_REASON,
@@ -443,5 +495,5 @@
     LOG = [];
     return JSON.stringify(out);
   };
-  log('JDTasks JS installed v1.7 | host=' + location.hostname + ' | 无签名0请求+独立冷却');
+  log('JDTasks JS installed v1.8 | host=' + location.hostname + ' | 新东东农场集水滴/浇水+真实签名模板');
 })();

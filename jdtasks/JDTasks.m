@@ -22,7 +22,7 @@
 #import "JDTasks_JS.h"
 
 #define JDTS_PRE @"jdts_"
-#define JDTS_VER @"JDTasks v1.7 (iOS14.4) 京东保号任务 [无签名0请求+独立冷却+页面真实签到观测]"
+#define JDTS_VER @"JDTasks v1.8 (iOS14.4) 京东保号任务 [新东东农场集水滴/浇水+真实签名模板]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void JDTSAdminJS(NSString *js);
@@ -114,8 +114,8 @@ static void JDTSRegisterWeb(WKWebView *w);
     @"enabled":     @([self flag:@"enabled" def:NO]),
     @"beanSign":    @([self flag:@"beanSign" def:YES]),
     @"beanTasks":   @([self flag:@"beanTasks" def:YES]),
-    @"farmCollect": @([self flag:@"farmCollect" def:NO]),
-    @"farmFert":    @([self flag:@"farmFert" def:NO]),
+    @"farmCollect": @([self flag:@"farmCollect" def:YES]),
+    @"farmWater":   @([self flag:@"farmWater" def:YES]),
     @"phoneBill":   @([self flag:@"phoneBill" def:NO]),
     @"interval":    @([self num:@"interval" def:8]),
     @"dailyCap":    @([self num:@"dailyCap" def:2]),
@@ -125,6 +125,15 @@ static void JDTSRegisterWeb(WKWebView *w);
 /* v1.4 一次性迁移：清掉 v1.2 遗留的 1440m 硬冷却(S109 高峰不算黑号),
    否则升级后界面仍显示 1200+ 分钟冷却、且旧 reason 误导判断。 */
 + (void)migrateV14 {
+  /* v1.8: 一次性打开新东东农场集水滴/浇水开关(不影响用户后续手动切换) */
+  if (![self flag:@"v18FarmOn" def:NO]) {
+    [self setFlag:@"v18FarmOn" val:YES];
+    [self setFlag:@"farmCollect" val:YES];
+    [self setFlag:@"farmWater" val:YES];
+    [[self defs] removeObjectForKey:[self k:@"farmFert"]];
+    [[self defs] synchronize];
+    [self log:@"MIGRATE v1.8: 启用农场集水滴/农场浇水(移除旧施肥开关)"];
+  }
   if ([self flag:@"v14Migrated" def:NO]) return;
   [self setFlag:@"v14Migrated" val:YES];
   NSInteger cool = [self num:@"coolUntil" def:0];
@@ -377,8 +386,8 @@ static void JDTSRefreshConfig(void);
   NSArray *tasks = @[
     @{@"key": @"beanSign",    @"name": @"京豆每日签到"},
     @{@"key": @"beanTasks",   @"name": @"京豆任务扫描"},
-    @{@"key": @"farmCollect", @"name": @"农场集肥料"},
-    @{@"key": @"farmFert",    @"name": @"农场施肥"},
+    @{@"key": @"farmCollect", @"name": @"农场集水滴"},
+    @{@"key": @"farmWater",   @"name": @"农场浇水"},
     @{@"key": @"phoneBill",   @"name": @"话费任务"}
   ];
   for (NSDictionary *t in tasks) {
@@ -437,8 +446,8 @@ static void JDTSRefreshConfig(void);
   NSArray *items = @[
     @{@"key": @"beanSign",    @"label": @"京豆每日签到"},
     @{@"key": @"beanTasks",   @"label": @"京豆任务扫描"},
-    @{@"key": @"farmCollect", @"label": @"农场集肥料(默认关)"},
-    @{@"key": @"farmFert",    @"label": @"农场施肥(默认关)"},
+    @{@"key": @"farmCollect", @"label": @"农场集水滴"},
+    @{@"key": @"farmWater",   @"label": @"农场浇水"},
     @{@"key": @"phoneBill",   @"label": @"话费任务(默认关)"}
   ];
   for (NSDictionary *it in items) {
@@ -576,7 +585,8 @@ static void JDTSRefreshConfig(void);
       if ([v isKindOfClass:[UISwitch class]]) {
         NSString *k = objc_getAssociatedObject(v, "jdts_key");
         if (k) {
-          BOOL d = [k isEqualToString:@"beanSign"] || [k isEqualToString:@"beanTasks"];
+          BOOL d = [k isEqualToString:@"beanSign"] || [k isEqualToString:@"beanTasks"] ||
+                   [k isEqualToString:@"farmCollect"] || [k isEqualToString:@"farmWater"];
           ((UISwitch *)v).on = [JDTSStore flag:k def:d];
         }
       }
