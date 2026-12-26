@@ -22,7 +22,7 @@
 #import "JDTasks_JS.h"
 
 #define JDTS_PRE @"jdts_"
-#define JDTS_VER @"JDTasks v1.4 (iOS14.4) 京东保号任务 [主界面任务进度+设置子面板+真实签名模板]"
+#define JDTS_VER @"JDTasks v1.5 (iOS14.4) 京东保号任务 [修复v1.4启动闪退+主界面进度+设置子面板]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void JDTSAdminJS(NSString *js);
@@ -511,8 +511,10 @@ static void JDTSRefreshConfig(void);
 - (void)refresh {
   self.statusLabel.text = @"JD";
   NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-  NSDictionary *st = [ud objectForKey:[NSString stringWithFormat:@"%@stats", JDTS_PRE]];
-  NSArray *rows = [ud objectForKey:[NSString stringWithFormat:@"%@rows", JDTS_PRE]];
+  id stRaw = [ud objectForKey:[NSString stringWithFormat:@"%@stats", JDTS_PRE]];
+  NSDictionary *st = [stRaw isKindOfClass:[NSDictionary class]] ? stRaw : nil;
+  id rowsRaw = [ud objectForKey:[NSString stringWithFormat:@"%@rows", JDTS_PRE]];
+  NSArray *rows = [rowsRaw isKindOfClass:[NSArray class]] ? rowsRaw : nil;
   NSInteger cool = [JDTSStore num:@"coolUntil" def:0];
   NSInteger now = (NSInteger)[[NSDate date] timeIntervalSince1970];
   NSInteger left = cool > now ? (cool - now) / 60 : 0;
@@ -527,7 +529,8 @@ static void JDTSRefreshConfig(void);
       (long)done, (long)pend, (long)skip, (long)[st[@"attempt"] integerValue],
       (long)ok, (long)fails, (long)left];
 
-  NSDictionary *byState = [st isKindOfClass:[NSDictionary class]] ? st[@"byState"] : nil;
+  id byStateRaw = st[@"byState"];
+  NSDictionary *byState = [byStateRaw isKindOfClass:[NSDictionary class]] ? byStateRaw : nil;
   for (UILabel *l in self.taskRows) {
     NSString *key = objc_getAssociatedObject(l, "jdts_key");
     NSString *state = byState[key] ?: @"pending";
@@ -562,8 +565,12 @@ static void JDTSRefreshConfig(void);
   } else {
     self.detailLabel.text = base;
   }
-  /* 两个视图的开关状态同步 */
-  NSArray *hosts = @[self.mainView, self.settingsView];
+  /* 两个视图的开关状态同步。
+     v1.5 修复：initWithFrame 阶段 buildPanel 尚未执行，mainView/settingsView 均为 nil，
+     ObjC 数组字面量 @[nil, nil] 会直接抛 NSInvalidArgumentException 导致京东闪退。 */
+  NSMutableArray *hosts = [NSMutableArray array];
+  if (self.mainView) [hosts addObject:self.mainView];
+  if (self.settingsView) [hosts addObject:self.settingsView];
   for (UIView *hv in hosts) {
     for (UIView *v in hv.subviews) {
       if ([v isKindOfClass:[UISwitch class]]) {
@@ -735,6 +742,7 @@ static void JDTSDrainWarn(NSString *why) {
 static void JDTSEnsureWindow(void) {
   if (jdtsWindow) return;
   [JDTSStore migrateV14];
+  @try {
   CGRect b = [UIScreen mainScreen].bounds;
   UIWindowScene *scene = nil;
   if (@available(iOS 13.0, *)) {
@@ -767,6 +775,12 @@ static void JDTSEnsureWindow(void) {
   jdtsWindow.hidden = NO;
   [JDTSStore log:[NSString stringWithFormat:@"%@ loaded | enabled=%d | log=%@", JDTS_VER, [JDTSStore flag:@"enabled" def:NO], [JDTSStore logPath]]];
   [JDTSStore log:@"hooks installed (WKWebView swizzle + 2s pump + float UI)"];
+  } @catch (NSException *e) {
+    /* v1.5 兜底：UI 初始化异常只记日志，绝不杀宿主 App */
+    [JDTSStore log:[NSString stringWithFormat:@"UI_INIT_ERR %@: %@", e.name ?: @"?", e.reason ?: @"?"]];
+    jdtsFloat = nil;
+    jdtsWindow = nil;
+  }
 }
 
 static void JDTSRegisterWeb(WKWebView *w) {
