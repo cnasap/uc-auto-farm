@@ -1,4 +1,4 @@
-/* JDTasks JS engine v2.0 - 京东页面静默点击版 (真机 App WebView 内执行)
+/* JDTasks JS engine v2.1 - 京东页面静默点击 + 接口回包确认 (真机 App WebView 内执行)
  * 参照 AntForestPort-v3.3.3 的模块串行 + 面板/日志/冷却架构, 执行方式改为"页面内静默点击":
  *   不拼请求 / 不算签名 / 不碰 h5st —— 全部通过点击页面自己的按钮, 让 App 自己发请求。
  *
@@ -20,6 +20,17 @@
   if (!/(^|\.)jd\.com$/i.test(location.hostname)) return;
   window.__jdtsInstalled = 1;
 
+  /* v2.1: 接口回包确认表 —— 点击后 DOM 不变(只弹 toast)时, 用页面自己的回包判断成败。
+     语义来自实测 HAR: 农场系 errorCode/code=0 成功; 京豆权益中心 code=1 才成功。
+     只读取页面已经发生的请求, 不额外发任何请求。 */
+  var OBS = [
+    { pat: /farm_water|waterGood/i,                        key: 'farmWater',   name: '浇水' },
+    { pat: /farm_task_receive_award|gotWaterGoalTask|farm_rain_reward|water_pop_window/i, key: 'farmCollect', name: '集水滴' },
+    { pat: /farm_home|taskInitForFarm/i,                   key: 'farmCollect', name: '农场状态' },
+    { pat: /bff_rightsCenter_interaction|commonDoInteractiveAssignment/i, key: 'beanTasks', name: '京豆领奖' },
+    { pat: /signBeanAct|interactSign|signForFarm/i,         key: 'beanSign',    name: '签到' }
+  ];
+
   var CFG = {
     enabled: false,
     beanSign: true, beanTasks: true, farmCollect: true, farmWater: true, phoneBill: false,
@@ -33,7 +44,7 @@
   var ST = {
     date: '', attempt: 0, success: 0, fail: 0, risk: 0, softRetry: 0,
     beanSign: 0, beanTasks: 0, farmCollect: 0, farmWater: 0, phoneBill: 0,
-    doneSub: 0, skipped: 0, clicked: 0, scanned: 0
+    doneSub: 0, skipped: 0, clicked: 0, scanned: 0, apiOk: 0
   };
   var LAST = {};
   var DAYCNT = {};
@@ -82,7 +93,7 @@
     if (ST.date !== d) {
       ST.date = d; ST.attempt = 0; ST.success = 0; ST.fail = 0; ST.risk = 0; ST.softRetry = 0;
       ST.beanSign = 0; ST.beanTasks = 0; ST.farmCollect = 0; ST.farmWater = 0; ST.phoneBill = 0;
-      ST.doneSub = 0; ST.skipped = 0; ST.clicked = 0; ST.scanned = 0;
+      ST.doneSub = 0; ST.skipped = 0; ST.clicked = 0; ST.scanned = 0; ST.apiOk = 0;
       LAST = {}; DAYCNT = {};
     }
     return d;
@@ -267,14 +278,25 @@
     if (of && !of.__jdtsHooked) {
       window.fetch = function (input, init) {
         var u = typeof input === 'string' ? input : (input && input.url) || '';
+        var fid = (u.match(/functionId=([^&]+)/) || [])[1] || '';
         try {
           if (u.indexOf('api.m.jd.com') >= 0 && captured.length < 60) {
-            var fid = (u.match(/functionId=([^&]+)/) || [])[1] || '';
             if (fid) captured.push({ url: u, method: (init && init.method) || 'GET',
                                      body: (init && init.body) || '', fid: fid, t: now() });
           }
         } catch (e) {}
-        return of.apply(this, arguments);
+        var res = of.apply(this, arguments);
+        /* v2.1: 观测页面自己请求的回包(0 额外请求), 用于确认点击成败 */
+        try {
+          if (fid && res && typeof res.then === 'function') {
+            res.then(function (r) {
+              if (r && typeof r.clone === 'function') {
+                return r.clone().text().then(function (t) { confirmApi(fid, t); });
+              }
+            }).catch(function () {});
+          }
+        } catch (e) {}
+        return res;
       };
       window.fetch.__jdtsHooked = true;
     }
@@ -287,12 +309,21 @@
         };
         XMLHttpRequest.prototype.open.__jdtsHooked = true;
         XMLHttpRequest.prototype.send = function (b) {
+          var fid = '';
           try {
             var u = this.__jdtsUrl || '';
+            fid = (u.match(/functionId=([^&]+)/) || [])[1] || '';
             if (u.indexOf('api.m.jd.com') >= 0 && captured.length < 60) {
-              var fid = (u.match(/functionId=([^&]+)/) || [])[1] || '';
               if (fid) captured.push({ url: u, method: this.__jdtsMethod || 'GET',
                                        body: b || '', fid: fid, t: now() });
+            }
+          } catch (e) {}
+          try {
+            if (fid) {
+              var self = this;
+              this.addEventListener('load', function () {
+                try { confirmApi(fid, self.responseText); } catch (e) {}
+              });
             }
           } catch (e) {}
           return os.apply(this, arguments);
@@ -304,6 +335,37 @@
   function parseRes(t) {
     try { return JSON.parse(t); } catch (e) { return { error: 'PARSE', echo: String(t || '').slice(0, 120) }; }
   }
+  /* v2.1: 观测页面自身请求的回包, 0 额外请求, 用来确认点击是否真的成功 */
+  function confirmApi(fid, text) {
+    if (!fid || !text) return;
+    var hit = null;
+    for (var i = 0; i < OBS.length; i++) {
+      if (OBS[i].pat.test(fid)) { hit = OBS[i]; break; }
+    }
+    if (!hit) return;
+    var j = parseRes(text);
+    if (!j || typeof j !== 'object') return;
+    var code = String(j.code != null ? j.code : (j.errorCode != null ? j.errorCode : ''));
+    var msg = String(j.displayMsg || j.msg || j.errorMessage || j.message || '').slice(0, 24);
+    var s = code + ' ' + msg + ' ' + String(j.error || '');
+    if (SOFT_RISK_RE.test(s)) {
+      if (ST.softRetry < SOFT_RETRY_MAX) { ST.softRetry++; cool(SOFT_COOL_MIN, hit.name + ' 高峰限流: ' + s.slice(0, 50), hit.key); }
+      else cool(1440, hit.name + ' 软限流用尽: ' + s.slice(0, 50), hit.key);
+      return;
+    }
+    if (isRisk(s)) { cool(1440, hit.name + ' 命中风控: ' + s.slice(0, 50), hit.key); return; }
+    /* 京豆权益中心成功码是 1, 其余为 0/200 */
+    var okCode = /bff_rightsCenter/i.test(fid) ? /^(1|true)$/i : /^(0|200|true)$/i;
+    if (okCode.test(code)) {
+      ST[key_norm(hit.key)] = 1;
+      ST.apiOk++;
+      LAST[hit.key] = '已完成(接口确认 ' + code + ')';
+      log('✓ ' + hit.name + ' 接口确认 code=' + code + (msg ? '｜' + msg : ''));
+    } else if (code) {
+      log('· ' + hit.name + ' 回包 code=' + code + (msg ? '｜' + msg : ''));
+    }
+  }
+  function key_norm(k) { return k; }
   function rf() { return (rawFetch || window.fetch).apply(window, arguments); }
   function replayTemplate(kind, pattern, stKey) {
     if (!CFG.useTpl) return Promise.resolve({ ok: true, skipped: true });
@@ -469,6 +531,7 @@
       rows: rows,
       stats: {
         date: ST.date, attempt: ST.attempt, success: ST.success, fail: ST.fail, risk: ST.risk,
+        apiOk: ST.apiOk,
         softRetry: ST.softRetry, done: nd, pending: np, skipped: ns, doneSub: ST.doneSub,
         l1: 0, l2: 0, l3: COOL_REASON ? 1 : 0, feedToday: ST.clicked, feedTotal: ST.scanned,
         byState: byState,
@@ -484,5 +547,5 @@
     LOG = [];
     return JSON.stringify(out);
   };
-  log('JDTasks JS installed v2.0 | host=' + location.hostname + ' | 页面静默点击·零伪造请求');
+  log('JDTasks JS installed v2.1 | host=' + location.hostname + ' | 页面静默点击·零伪造请求·接口回包确认');
 })();

@@ -1,1 +1,1 @@
-JDTasks v2.0 2026-12-31 页面静默点击版(签到/集水滴/浇水/京豆领奖 全走页面按钮点击, 弃用签名模板重放, 点击节流+3s校验+黑白名单+风控冷却)
+JDTasks v2.1 2026-12-31 页面静默点击+接口回包确认(观测 farm_water/farm_home/bff_rightsCenter_interaction/signBeanAct 回包判成败, 京豆 code=1 成功, 农场 code=0 成功)
