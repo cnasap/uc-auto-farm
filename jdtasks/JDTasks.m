@@ -22,7 +22,7 @@
 #import "JDTasks_JS.h"
 
 #define JDTS_PRE @"jdts_"
-#define JDTS_VER @"JDTasks v1.8 (iOS14.4) 京东保号任务 [新东东农场集水滴/浇水+真实签名模板]"
+#define JDTS_VER @"JDTasks v2.0 (iOS14.4) 京东保号任务 [页面静默点击·零伪造请求]"
 
 /* 前置声明：供 UI 回调在定义前调用，避免 clang 隐式声明错误 */
 static void JDTSAdminJS(NSString *js);
